@@ -456,16 +456,15 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.SSH
         #region AStationActingForItself_AndALocalControllerForIt_AreServedSideBySide()
 
         /// <summary>
-        /// Where the server's policy is Parallel, a station connected directly and through a local controller
-        /// at once has both connections on the books - and the end of one leaves the other.
+        /// A station connected directly and through a local controller at once is two identities - its own
+        /// login as itself, and the controller's as it - so both connections are served with the default
+        /// policy, and on the books; the end of one leaves the other (white paper "EVQI Transport", R6).
         /// </summary>
         [Test]
         public async Task AStationActingForItself_AndALocalControllerForIt_AreServedSideBySide()
         {
 
-            sshServer = csms!.AttachSshServer(new WWCPSshServer(csms, DuplicatePolicy: SshDuplicatePolicy.Parallel));
-
-            sshServer.AllowToActFor(cs002, [ cs001 ]);
+            sshServer!.AllowToActFor(cs002, [ cs001 ]);
 
             var station     = Station("CS001");
             var controller  = Station("CS002");
@@ -485,6 +484,75 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.SSH
             await Until(() => !sshServer.Connections.Contains(directServerSide), "The direct connection's end at the server");
 
             Assert.That(sshServer.GetConnectionsFor(cs001), Is.EqualTo(new[] { throughServerSide }));
+
+        }
+
+        #endregion
+
+        #region ALocalController_ConnectsSeveralStations_UnderItsOneLogin()
+
+        /// <summary>
+        /// A local controller connects each of its stations under its one login - one identity per station -
+        /// and all of them are served. A second connection of the controller as a station it is connected as
+        /// already is the same identity again, and refused while the first answers.
+        /// </summary>
+        [Test]
+        public async Task ALocalController_ConnectsSeveralStations_UnderItsOneLogin()
+        {
+
+            var cs003 = NetworkingNode_Id.Parse("CS003");
+
+            sshServer!.AllowToActFor(cs001, [ cs002, cs003 ]);
+
+            var controller  = Station("CS001");
+
+            await controller.ConnectSshClient(Client(controller, User_Id.Parse("CS001"), ConnectAs: cs002), NextHopNetworkingNodeId: csmsId);
+            var asCS002 = await Registered(cs002);
+
+            await controller.ConnectSshClient(Client(controller, User_Id.Parse("CS001"), ConnectAs: cs003), NextHopNetworkingNodeId: csmsId);
+            var asCS003 = await Registered(cs003);
+
+            Assert.That(sshServer.ConnectedNetworkingNodeIds, Is.EquivalentTo(new[] { cs002, cs003 }));
+
+            var refused = await Assert.ThrowsAsync<SshMessageRefusedException>(() => controller.ConnectSshClient(Client(controller, User_Id.Parse("CS001"), ConnectAs: cs002), NextHopNetworkingNodeId: csmsId));
+
+            Assert.That(refused!.Code,                       Is.EqualTo(SshMessageRefusal.ConnectionExists));
+            Assert.That(sshServer.GetConnectionsFor(cs002),  Is.EqualTo(new[] { asCS002 }));
+            Assert.That(sshServer.GetConnectionsFor(cs003),  Is.EqualTo(new[] { asCS003 }));
+
+        }
+
+        #endregion
+
+        #region WithParallel_TwoConnectionsOfOneIdentity_AreServedSideBySide()
+
+        /// <summary>
+        /// Where the server's policy is Parallel, a station that connects twice under its own login has both
+        /// connections on the books - and the end of one leaves the other.
+        /// </summary>
+        [Test]
+        public async Task WithParallel_TwoConnectionsOfOneIdentity_AreServedSideBySide()
+        {
+
+            sshServer   = csms!.AttachSshServer(new WWCPSshServer(csms, DuplicatePolicy: SshDuplicatePolicy.Parallel));
+
+            var station = Station("CS001");
+            var first   = Client(station, User_Id.Parse("CS001"));
+            var second  = Client(station, User_Id.Parse("CS001"));
+
+            await station.ConnectSshClient(first,  NextHopNetworkingNodeId: csmsId);
+            var firstServerSide   = await Registered(cs001);
+
+            await station.ConnectSshClient(second, NextHopNetworkingNodeId: csmsId);
+            var secondServerSide  = await Registered(cs001, Besides: firstServerSide);
+
+            Assert.That(sshServer.GetConnectionsFor(cs001), Is.EquivalentTo(new[] { firstServerSide, secondServerSide }));
+
+            await first.Close();
+
+            await Until(() => !sshServer.Connections.Contains(firstServerSide), "The first connection's end at the server");
+
+            Assert.That(sshServer.GetConnectionsFor(cs001), Is.EqualTo(new[] { secondServerSide }));
 
         }
 
