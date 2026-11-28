@@ -423,15 +423,85 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.SSH
 
         #endregion
 
-        #region TheNewestConnectionIsTheOne()
+        #region ASecondConnection_IsRefused_WhileTheFirstAnswers()
 
         /// <summary>
-        /// A station that connects again replaces its older connection, which is closed - and whose end, when
-        /// it comes, does not take the newer one off the books.
+        /// By default, a station that connects again while its older connection still answers the probe is
+        /// refused as "connection-exists", with a time to try again after - and the older one stays the
+        /// station's (white paper "EVQI Transport", chapter 12).
         /// </summary>
         [Test]
-        public async Task TheNewestConnectionIsTheOne()
+        public async Task ASecondConnection_IsRefused_WhileTheFirstAnswers()
         {
+
+            var station  = Station("CS001");
+            var older    = Client(station, User_Id.Parse("CS001"));
+            var newer    = Client(station, User_Id.Parse("CS001"));
+
+            await station.ConnectSshClient(older, NextHopNetworkingNodeId: csmsId);
+
+            var olderServerSide = await Registered(cs001);
+
+            var refused = await Assert.ThrowsAsync<SshMessageRefusedException>(() => station.ConnectSshClient(newer, NextHopNetworkingNodeId: csmsId));
+
+            Assert.That(refused!.Code,                        Is.EqualTo(SshMessageRefusal.ConnectionExists));
+            Assert.That(refused.RetryAfter,                   Is.InRange(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60)));
+            Assert.That(olderServerSide.IsAlive,              Is.True);
+            Assert.That(sshServer!.GetConnectionsFor(cs001),  Is.EqualTo(new[] { olderServerSide }));
+
+        }
+
+        #endregion
+
+        #region AStationActingForItself_AndALocalControllerForIt_AreServedSideBySide()
+
+        /// <summary>
+        /// Where the server's policy is Parallel, a station connected directly and through a local controller
+        /// at once has both connections on the books - and the end of one leaves the other.
+        /// </summary>
+        [Test]
+        public async Task AStationActingForItself_AndALocalControllerForIt_AreServedSideBySide()
+        {
+
+            sshServer = csms!.AttachSshServer(new WWCPSshServer(csms, DuplicatePolicy: SshDuplicatePolicy.Parallel));
+
+            sshServer.AllowToActFor(cs002, [ cs001 ]);
+
+            var station     = Station("CS001");
+            var controller  = Station("CS002");
+            var direct      = Client(station,    User_Id.Parse("CS001"));
+            var through     = Client(controller, User_Id.Parse("CS002"), ConnectAs: cs001);
+
+            await station.   ConnectSshClient(direct,  NextHopNetworkingNodeId: csmsId);
+            var directServerSide   = await Registered(cs001);
+
+            await controller.ConnectSshClient(through, NextHopNetworkingNodeId: csmsId);
+            var throughServerSide  = await Registered(cs001, Besides: directServerSide);
+
+            Assert.That(sshServer.GetConnectionsFor(cs001), Is.EquivalentTo(new[] { directServerSide, throughServerSide }));
+
+            await direct.Close();
+
+            await Until(() => !sshServer.Connections.Contains(directServerSide), "The direct connection's end at the server");
+
+            Assert.That(sshServer.GetConnectionsFor(cs001), Is.EqualTo(new[] { throughServerSide }));
+
+        }
+
+        #endregion
+
+        #region WithReplace_TheNewestConnectionIsTheOne()
+
+        /// <summary>
+        /// Where the server's policy is Replace, a station that connects again replaces its older connection,
+        /// which is closed as superseded (4000) - and whose end, when it comes, does not take the newer one
+        /// off the books.
+        /// </summary>
+        [Test]
+        public async Task WithReplace_TheNewestConnectionIsTheOne()
+        {
+
+            sshServer    = csms!.AttachSshServer(new WWCPSshServer(csms, DuplicatePolicy: SshDuplicatePolicy.Replace));
 
             var station  = Station("CS001");
             var older    = Client(station, User_Id.Parse("CS001"));
@@ -450,7 +520,7 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.SSH
 
             var close = await Within(olderClosed.Task, "The older connection's end");
 
-            Assert.That(close.Code,   Is.EqualTo(MessageCloseCode.NormalClosure));
+            Assert.That(close.Code,   Is.EqualTo(MessageCloseCode.Superseded));
             Assert.That(close.ByPeer, Is.True);
 
             // Its end has reached the server by the time it has no connection under it any more.
