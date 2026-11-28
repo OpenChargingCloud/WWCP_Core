@@ -49,12 +49,15 @@ namespace cloud.charging.open.protocols.WWCP.SSH
     /// (<see cref="AllowToActFor"/>), by naming it as "networkingNodeId" in its HELLO. "networkingMode"
     /// there is what the X-OCPP-NetworkingMode header is to the WebSocket transport.
     ///
-    /// What a second connection of a networking node that is still connected gets is the message server's
-    /// to decide, by its SshMessageServerOptions.DuplicatePolicy (white paper "EVQI Transport", chapter
-    /// 12). By default it probes the older connection: one that answers keeps the networking node, and the
-    /// newer is refused as "connection-exists" with a "retryAfter"; one that does not is closed as
-    /// unresponsive (4001), and the newer is served. The identity it decides for is the networking node a
-    /// connection is for - not the login, under which a local controller connects all of its stations.
+    /// What a second connection of an identity that is still connected gets is the message server's to
+    /// decide, by its SshMessageServerOptions.DuplicatePolicy (white paper "EVQI Transport", chapter 12).
+    /// By default it probes the older connection: one that answers stays, and the newer is refused as
+    /// "connection-exists" with a "retryAfter"; one that does not is closed as unresponsive (4001), and
+    /// the newer is served. The identity is the pair of who signed in and the networking node it connects
+    /// as (<see cref="IdentityOf"/>): neither alone. The login alone would refuse the second station a
+    /// local controller connects under its one login; the networking node alone would refuse a station's
+    /// direct connection while a local controller is connected for it. Somebody else with the same
+    /// credentials, in the same role, is what a second connection of the pair is.
     /// </remarks>
     public class WWCPSshServer : IWWCPServer
     {
@@ -396,8 +399,8 @@ namespace cloud.charging.open.protocols.WWCP.SSH
         /// <summary>
         /// Who a client is: its login, or the networking node its HELLO names, where the login may connect
         /// as that one - and how it networks. What is decided goes into the connection's custom data, under
-        /// the keys the WebSocket transport uses, and the networking node is the identity the message server
-        /// judges a second connection by (see <see cref="IdentityOf"/>).
+        /// the keys the WebSocket transport uses, and the login together with the networking node is the
+        /// identity the message server judges a second connection by (see <see cref="IdentityOf"/>).
         /// </summary>
         /// <param name="Login">The SSH login.</param>
         /// <param name="Hello">The client's HELLO.</param>
@@ -468,22 +471,28 @@ namespace cloud.charging.open.protocols.WWCP.SSH
                 customData[WebSocketKeys.NetworkingMode] = networkingMode.Value;
 
             return SshHelloVerdict.Accept(CustomData: customData,
-                                          Identity:   IdentityOf(networkingNodeId));
+                                          Identity:   IdentityOf(fromLogin, networkingNodeId));
 
         }
 
         #endregion
 
-        #region IdentityOf                (NetworkingNodeId)
+        #region IdentityOf                (Login, NetworkingNodeId)
 
         /// <summary>
-        /// The identity the message server judges a second connection of the given networking node by - see
-        /// SshMessageServer.ConnectionsOf. Case-folded, as networking node identifications compare.
+        /// The identity the message server judges a second connection by - see
+        /// SshMessageServer.ConnectionsOf: the networking node that signed in and the one it connects as,
+        /// the same one where it acts for nobody else. A JSON array of the two, case-folded as networking
+        /// node identifications compare - an identification may hold any character, so no separator
+        /// would keep two pairs apart - e.g. ["lc-1","cs001"].
         /// </summary>
-        /// <param name="NetworkingNodeId">A networking node.</param>
-        public static String IdentityOf(NetworkingNode_Id NetworkingNodeId)
+        /// <param name="Login">The networking node of the SSH login.</param>
+        /// <param name="NetworkingNodeId">The networking node it connects as.</param>
+        public static String IdentityOf(NetworkingNode_Id  Login,
+                                        NetworkingNode_Id  NetworkingNodeId)
 
-            => NetworkingNodeId.ToString().ToLowerInvariant();
+            => new JArray(Login.           ToString().ToLowerInvariant(),
+                          NetworkingNodeId.ToString().ToLowerInvariant()).ToString(Formatting.None);
 
         #endregion
 
@@ -609,9 +618,9 @@ namespace cloud.charging.open.protocols.WWCP.SSH
 
         /// <summary>
         /// Make the given connection a connection to the given networking node, beside those of it the
-        /// message server still serves as its: more than one where its policy lets them be served side by
-        /// side. One it no longer serves as the networking node's - replaced, its end not yet told - is
-        /// dropped from the books here already.
+        /// message server still serves under their identity: those of other logins, and more than one of
+        /// the same where its policy lets them be served side by side. One it no longer serves - replaced,
+        /// its end not yet told - is dropped from the books here already.
         /// </summary>
         /// <remarks>
         /// An entry is never changed, only replaced, and only if it is still the one that was read: whoever
@@ -626,12 +635,9 @@ namespace cloud.charging.open.protocols.WWCP.SSH
                 if (connectedNetworkingNodes.TryGetValue(NetworkingNodeId, out var current))
                 {
 
-                    var served  = MessageServer.ConnectionsOf(IdentityOf(NetworkingNodeId));
-
-                    var kept    = current.Where(connection => !ReferenceEquals(connection, Connection) &&
-                                                               served.Any(other => ReferenceEquals(other, connection))).
-                                          Append(Connection).
-                                          ToImmutableArray();
+                    var kept = current.Where (connection => !ReferenceEquals(connection, Connection) && StillServed(connection)).
+                                       Append(Connection).
+                                       ToImmutableArray();
 
                     if (connectedNetworkingNodes.TryUpdate(NetworkingNodeId, kept, current))
                         return;
@@ -643,6 +649,19 @@ namespace cloud.charging.open.protocols.WWCP.SSH
 
             }
         }
+
+        #endregion
+
+        #region (private) StillServed             (Connection)
+
+        /// <summary>
+        /// Whether the message server still serves the given connection under its identity: not when it
+        /// was replaced by a newer one of it, whose end has not been told yet.
+        /// </summary>
+        private Boolean StillServed(SshMessageConnection Connection)
+
+            => MessageServer.IdentityOf(Connection) is String identity &&
+               MessageServer.ConnectionsOf(identity).Any(served => ReferenceEquals(served, Connection));
 
         #endregion
 
