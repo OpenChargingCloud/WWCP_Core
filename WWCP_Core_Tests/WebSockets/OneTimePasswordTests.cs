@@ -160,13 +160,18 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
                                        TOTPConfig:             new TOTPConfig(sharedSecret + "-not")
                                    );
 
+            // A connection is on the server's books from its first byte on, and one refused with a 401 until the
+            // server is done with it - a moment after the client was told. Counted at once, a refused one was still
+            // there now and then.
+            var onlyOne    = await Until(() => server!.WebSocketConnections.Count() == 1);
+
             Assert.Multiple(() => {
                 Assert.That(asItself. HTTPStatusCode.Code,  Is.EqualTo(101),      "A one-time password without a login was not taken for the one of the path.");
                 Assert.That(asAnother.HTTPStatusCode.Code,  Is.EqualTo(401),      "A one-time password of CS001 opened a connection as CS002.");
                 Assert.That(mistaken. HTTPStatusCode.Code,  Is.EqualTo(401),      "A one-time password of another secret was taken.");
                 // "Basic" beside "TOTP": a raw one-time password may come as a Basic password.
                 Assert.That(mistaken. WWWAuthenticate?.Challenges.Select(one => one.Method), Is.EqualTo(new[] { "Basic", "TOTP" }), "Who was refused is not told what it may come with.");
-                Assert.That(server!.WebSocketConnections.Count(), Is.EqualTo(1),  "Not the one connection that was let in is there.");
+                Assert.That(onlyOne,                        Is.True,              $"Not the one connection that was let in is there, but {server!.WebSocketConnections.Count()}.");
             });
 
         }
@@ -297,6 +302,33 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
                 Assert.That(server!.ConnectedNetworkingNodeIds, Is.Empty);
 
             });
+
+        }
+
+        #endregion
+
+
+        #region (private static) Until(Condition)
+
+        /// <summary>
+        /// Whether the given condition holds within two seconds.
+        /// </summary>
+        private static async Task<Boolean> Until(Func<Boolean> Condition)
+        {
+
+            var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(2);
+
+            while (!Condition())
+            {
+
+                if (DateTimeOffset.UtcNow > deadline)
+                    return false;
+
+                await Task.Delay(TimeSpan.FromMilliseconds(20));
+
+            }
+
+            return true;
 
         }
 
