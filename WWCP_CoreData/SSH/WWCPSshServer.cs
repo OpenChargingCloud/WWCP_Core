@@ -49,7 +49,12 @@ namespace cloud.charging.open.protocols.WWCP.SSH
     /// (<see cref="AllowToActFor"/>), by naming it as "networkingNodeId" in its HELLO. "networkingMode"
     /// there is what the X-OCPP-NetworkingMode header is to the WebSocket transport.
     ///
-    /// A newer connection of a networking node replaces an older one, as over WebSockets.
+    /// What a second connection of a networking node that is still connected gets is the message server's
+    /// to decide, by its SshMessageServerOptions.DuplicatePolicy (white paper "EVQI Transport", chapter
+    /// 12). By default it probes the older connection: one that answers keeps the networking node, and the
+    /// newer is refused as "connection-exists" with a "retryAfter"; one that does not is closed as
+    /// unresponsive (4001), and the newer is served. The identity it decides for is the networking node a
+    /// connection is for - not the login, under which a local controller connects all of its stations.
     /// </remarks>
     public class WWCPSshServer : IWWCPServer
     {
@@ -211,20 +216,23 @@ namespace cloud.charging.open.protocols.WWCP.SSH
         /// <param name="Subprotocols">The subprotocols served, e.g. "ocpp2.1"; none to serve whatever a client asks for.</param>
         /// <param name="MaxMessageSize">The largest message taken and sent.</param>
         /// <param name="PingEvery">Every how long a PING is sent on every connection; null for none.</param>
+        /// <param name="DuplicatePolicy">What a second connection of a networking node that is still connected gets; the message server's default (a probe of the older one) if null.</param>
         public WWCPSshServer(INetworkingNode       NetworkingNode,
-                             String                Subsystem        = WWCPSubsystem,
-                             IEnumerable<String>?  Subprotocols     = null,
-                             UInt64?               MaxMessageSize   = null,
-                             TimeSpan?             PingEvery        = null)
+                             String                Subsystem         = WWCPSubsystem,
+                             IEnumerable<String>?  Subprotocols      = null,
+                             UInt64?               MaxMessageSize    = null,
+                             TimeSpan?             PingEvery         = null,
+                             SshDuplicatePolicy?   DuplicatePolicy   = null)
 
             : this(NetworkingNode,
-                   new SshMessageServerOptions {
-                       Subsystem          = Subsystem,
-                       Subprotocols       = Subprotocols?.ToArray() ?? [],
-                       MaxMessageSizeIn   = MaxMessageSize ?? SshMessageFraming.DefaultMaxMessageSize,
-                       MaxMessageSizeOut  = MaxMessageSize ?? SshMessageFraming.DefaultMaxMessageSize,
-                       PingEvery          = PingEvery
-                   })
+                   WithPolicy(new SshMessageServerOptions {
+                                  Subsystem          = Subsystem,
+                                  Subprotocols       = Subprotocols?.ToArray() ?? [],
+                                  MaxMessageSizeIn   = MaxMessageSize ?? SshMessageFraming.DefaultMaxMessageSize,
+                                  MaxMessageSizeOut  = MaxMessageSize ?? SshMessageFraming.DefaultMaxMessageSize,
+                                  PingEvery          = PingEvery
+                              },
+                              DuplicatePolicy))
 
         { }
 
@@ -257,6 +265,13 @@ namespace cloud.charging.open.protocols.WWCP.SSH
                                                           ProcessConnectionClosed(connection, close, cancellationToken);
 
         }
+
+        private static SshMessageServerOptions WithPolicy(SshMessageServerOptions  Options,
+                                                          SshDuplicatePolicy?      DuplicatePolicy)
+
+            => DuplicatePolicy is SshDuplicatePolicy policy
+                   ? Options with { DuplicatePolicy = policy }
+                   : Options;
 
         #endregion
 
@@ -381,7 +396,8 @@ namespace cloud.charging.open.protocols.WWCP.SSH
         /// <summary>
         /// Who a client is: its login, or the networking node its HELLO names, where the login may connect
         /// as that one - and how it networks. What is decided goes into the connection's custom data, under
-        /// the keys the WebSocket transport uses.
+        /// the keys the WebSocket transport uses, and the networking node is the identity the message server
+        /// judges a second connection by (see <see cref="IdentityOf"/>).
         /// </summary>
         /// <param name="Login">The SSH login.</param>
         /// <param name="Hello">The client's HELLO.</param>
@@ -444,14 +460,30 @@ namespace cloud.charging.open.protocols.WWCP.SSH
 
             }
 
-            customData[WebSocketKeys.NetworkingNodeId] = fromHello ?? fromLogin;
+            var networkingNodeId = fromHello ?? fromLogin;
+
+            customData[WebSocketKeys.NetworkingNodeId] = networkingNodeId;
 
             if (networkingMode.HasValue)
                 customData[WebSocketKeys.NetworkingMode] = networkingMode.Value;
 
-            return SshHelloVerdict.Accept(CustomData: customData);
+            return SshHelloVerdict.Accept(CustomData: customData,
+                                          Identity:   IdentityOf(networkingNodeId));
 
         }
+
+        #endregion
+
+        #region IdentityOf                (NetworkingNodeId)
+
+        /// <summary>
+        /// The identity the message server judges a second connection of the given networking node by - see
+        /// SshMessageServer.ConnectionsOf. Case-folded, as networking node identifications compare.
+        /// </summary>
+        /// <param name="NetworkingNodeId">A networking node.</param>
+        public static String IdentityOf(NetworkingNode_Id NetworkingNodeId)
+
+            => NetworkingNodeId.ToString().ToLowerInvariant();
 
         #endregion
 
@@ -513,7 +545,8 @@ namespace cloud.charging.open.protocols.WWCP.SSH
         #region (private) RegisterAsync           (Connection, CancellationToken)
 
         /// <summary>
-        /// Put a welcomed connection on the books under its networking node, and close those it replaces.
+        /// Put a welcomed connection on the books under its networking node. Whether an older one of it
+        /// had to go, the message server has decided before it welcomed this one - and closes it itself.
         /// </summary>
         private async Task RegisterAsync(SshMessageConnection  Connection,
                                          CancellationToken     CancellationToken)
@@ -523,16 +556,7 @@ namespace cloud.charging.open.protocols.WWCP.SSH
             if (Connection.NetworkingNodeIdOf() is not NetworkingNode_Id networkingNodeId)
                 return;
 
-            foreach (var replacedConnection in Register(networkingNodeId, Connection))
-            {
-
-                DebugX.Log($"{nameof(WWCPSshServer)} Duplicate networking node '{networkingNodeId}' detected: Closing the older connection from {replacedConnection.RemoteSocket}!");
-
-                // Not awaited: an older connection that no longer reads - a station that lost its power -
-                // must not hold up the newer one until its channel gives up.
-                _ = CloseReplacedAsync(replacedConnection);
-
-            }
+            Register(networkingNodeId, Connection);
 
             await WWCPSshMessaging.RaiseAll(
                       OnNetworkingNodeConnectionAccepted,
@@ -548,22 +572,6 @@ namespace cloud.charging.open.protocols.WWCP.SSH
                       nameof(WWCPSshServer)
                   );
 
-        }
-
-        #endregion
-
-        #region (private) CloseReplacedAsync      (Connection)
-
-        private static async Task CloseReplacedAsync(SshMessageConnection Connection)
-        {
-            try
-            {
-                await Connection.Close(MessageCloseCode.NormalClosure, "Newer connection detected!");
-            }
-            catch (Exception e)
-            {
-                DebugX.Log($"{nameof(WWCPSshServer)} Closing old SSH connection from {Connection.RemoteSocket} failed: {e.Message}");
-            }
         }
 
         #endregion
@@ -600,15 +608,17 @@ namespace cloud.charging.open.protocols.WWCP.SSH
         #region (private) Register                (NetworkingNodeId, Connection)
 
         /// <summary>
-        /// Make the given connection a connection to the given networking node, and return the connections
-        /// to it that the new one replaces: all of them, newest wins.
+        /// Make the given connection a connection to the given networking node, beside those of it the
+        /// message server still serves as its: more than one where its policy lets them be served side by
+        /// side. One it no longer serves as the networking node's - replaced, its end not yet told - is
+        /// dropped from the books here already.
         /// </summary>
         /// <remarks>
         /// An entry is never changed, only replaced, and only if it is still the one that was read: whoever
         /// registers or forgets a connection at the same time does not undo it.
         /// </remarks>
-        private SshMessageConnection[] Register(NetworkingNode_Id     NetworkingNodeId,
-                                                SshMessageConnection  Connection)
+        private void Register(NetworkingNode_Id     NetworkingNodeId,
+                              SshMessageConnection  Connection)
         {
             while (true)
             {
@@ -616,15 +626,20 @@ namespace cloud.charging.open.protocols.WWCP.SSH
                 if (connectedNetworkingNodes.TryGetValue(NetworkingNodeId, out var current))
                 {
 
-                    var replaced = current.Where(connection => !ReferenceEquals(connection, Connection)).ToArray();
+                    var served  = MessageServer.ConnectionsOf(IdentityOf(NetworkingNodeId));
 
-                    if (connectedNetworkingNodes.TryUpdate(NetworkingNodeId, [ Connection ], current))
-                        return replaced;
+                    var kept    = current.Where(connection => !ReferenceEquals(connection, Connection) &&
+                                                               served.Any(other => ReferenceEquals(other, connection))).
+                                          Append(Connection).
+                                          ToImmutableArray();
+
+                    if (connectedNetworkingNodes.TryUpdate(NetworkingNodeId, kept, current))
+                        return;
 
                 }
 
                 else if (connectedNetworkingNodes.TryAdd(NetworkingNodeId, [ Connection ]))
-                    return [];
+                    return;
 
             }
         }
