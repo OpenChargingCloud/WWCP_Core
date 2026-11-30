@@ -47,7 +47,8 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.NetworkingNode
         private sealed class Node : AWWCPNetworkingNode
         {
 
-            public readonly List<String> Wired = [];
+            public readonly List<String> Wired    = [];
+            public readonly List<String> Unwired  = [];
 
             public Node()
                 : base(NetworkingNode_Id.Parse("wiring"))
@@ -69,6 +70,37 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.NetworkingNode
             {
                 base.WireSshServer(SshServer);
                 Wired.Add("ssh server");
+            }
+
+            public WWCPWebSocketServer AttachWebSocketServer()
+            {
+                var webSocketServer = new WWCPWebSocketServer(this, RequireAuthentication: false);
+                WireWebSocketServer(webSocketServer);
+                return webSocketServer;
+            }
+
+            protected override void UnwireWebSocketServer(IWWCPWebSocketServer WebSocketServer)
+            {
+                base.UnwireWebSocketServer(WebSocketServer);
+                Unwired.Add("websocket server");
+            }
+
+            protected override void UnwireWebSocketClient(IWWCPWebSocketClient WebSocketClient)
+            {
+                base.UnwireWebSocketClient(WebSocketClient);
+                Unwired.Add("websocket client");
+            }
+
+            protected override void UnwireSshClient(WWCPSshClient SshClient)
+            {
+                base.UnwireSshClient(SshClient);
+                Unwired.Add("ssh client");
+            }
+
+            protected override void UnwireSshServer(WWCPSshServer SshServer)
+            {
+                base.UnwireSshServer(SshServer);
+                Unwired.Add("ssh server");
             }
 
         }
@@ -121,6 +153,88 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.NetworkingNode
             node.AttachSshServer(new WWCPSshServer(node));
 
             Assert.That(node.Wired, Is.EqualTo(new[] { "ssh server" }));
+
+        }
+
+        #endregion
+
+
+        #region AnSshServer_IsUnwired_AsItIsDetached()
+
+        /// <summary>
+        /// A server taken from a node is unwired from it - a server handed on to
+        /// another node is otherwise still heard, and answered, by the first.
+        /// </summary>
+        [Test]
+        public void AnSshServer_IsUnwired_AsItIsDetached()
+        {
+
+            var node       = new Node();
+            var sshServer  = node.AttachSshServer(new WWCPSshServer(node));
+
+            Assert.That(node.DetachSshServer(sshServer),  Is.True);
+            Assert.That(node.Unwired,                     Is.EqualTo(new[] { "ssh server" }));
+            Assert.That(node.WWCPSshServers,              Is.Empty);
+
+            // Not one of its servers any more: nothing to unwire.
+            Assert.That(node.DetachSshServer(sshServer),  Is.False);
+            Assert.That(node.Unwired,                     Is.EqualTo(new[] { "ssh server" }));
+
+        }
+
+        #endregion
+
+        #region AWebSocketServer_IsUnwired_AsItIsDetached()
+
+        [Test]
+        public void AWebSocketServer_IsUnwired_AsItIsDetached()
+        {
+
+            var node             = new Node();
+            var webSocketServer  = node.AttachWebSocketServer();
+
+            Assert.That(node.DetachWebSocketServer(webSocketServer),  Is.True);
+            Assert.That(node.Unwired,                                 Is.EqualTo(new[] { "websocket server" }));
+            Assert.That(node.WWCPWebSocketServers,                    Is.Empty);
+
+            Assert.That(node.DetachWebSocketServer(webSocketServer),  Is.False);
+            Assert.That(node.Unwired,                                 Is.EqualTo(new[] { "websocket server" }));
+
+        }
+
+        #endregion
+
+        #region AWebSocketClient_IsUnwired_AsItIsDisconnected()
+
+        [Test]
+        public async Task AWebSocketClient_IsUnwired_AsItIsDisconnected()
+        {
+
+            var node    = new Node();
+            var server  = await TestPorts.Start(freePort => new WebSocketServer(HTTPPort:               freePort,
+                                                                                RequireAuthentication:  false));
+
+            try
+            {
+
+                var client = new WWCPWebSocketClient(node,
+                                                     URL.Parse($"ws://127.0.0.1:{server.IPPort}"),
+                                                     DisableWebSocketPings: true);
+
+                await node.ConnectWebSocketClient(client, NetworkingNode_Id.Parse("back-end"));
+
+                Assert.That(await node.DisconnectClient(client),  Is.True);
+                Assert.That(node.Unwired,                          Is.EqualTo(new[] { "websocket client" }));
+
+                // One that is not the node's is closed all the same, and not unwired.
+                Assert.That(await node.DisconnectClient(client),  Is.False);
+                Assert.That(node.Unwired,                          Is.EqualTo(new[] { "websocket client" }));
+
+            }
+            finally
+            {
+                await server.Shutdown();
+            }
 
         }
 

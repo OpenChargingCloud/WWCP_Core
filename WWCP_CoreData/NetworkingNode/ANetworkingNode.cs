@@ -834,6 +834,15 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
 
             }
 
+            // Unwired as it was wired - by the kind of node, once it is no
+            // longer one of this node's.
+            if (wasOne)
+                switch (Client)
+                {
+                    case IWWCPWebSocketClient webSocketClient: UnwireWebSocketClient(webSocketClient); break;
+                    case WWCPSshClient        sshClient:       UnwireSshClient       (sshClient);       break;
+                }
+
             Routing.RemoveStaticRouting(Client);
 
             switch (Client)
@@ -905,6 +914,33 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
 
         #endregion
 
+        #region DetachSshServer (SshServer)
+
+        /// <summary>
+        /// An SSH server this node no longer has: unwired by the kind of node,
+        /// so that a server handed on to another node is no longer heard here.
+        /// The subsystem is not this node's to stop; whoever made it lets go of
+        /// it.
+        /// </summary>
+        /// <param name="SshServer">An SSH server of this node.</param>
+        /// <returns>Whether this node had it.</returns>
+        public Boolean DetachSshServer(WWCPSshServer SshServer)
+        {
+
+            Boolean wasOne;
+
+            lock (wwcpSshServers)
+                wasOne = wwcpSshServers.Remove(SshServer);
+
+            if (wasOne)
+                UnwireSshServer(SshServer);
+
+            return wasOne;
+
+        }
+
+        #endregion
+
 
         #region AddOrUpdateHTTPBasicAuth(NetworkingNodeId, Password)
 
@@ -949,14 +985,24 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
 
         /// <summary>
         /// A WebSocket server this node no longer has: it is not stopped again
-        /// when the node is (see Stop). Whoever made it lets go of it - and
-        /// detaches it first, as a server that was let go of cannot be stopped.
+        /// when the node is (see Stop), and it is unwired by the kind of node, so
+        /// that a server handed on to another node is no longer heard here.
+        /// Whoever made it lets go of it - and detaches it first, as a server
+        /// that was let go of cannot be stopped.
         /// </summary>
         /// <param name="WebSocketServer">A WebSocket server of this node.</param>
         /// <returns>Whether this node had it.</returns>
         public Boolean DetachWebSocketServer(IWWCPWebSocketServer WebSocketServer)
+        {
 
-            => wwcpWebSocketServers.Remove(WebSocketServer);
+            if (!wwcpWebSocketServers.Remove(WebSocketServer))
+                return false;
+
+            UnwireWebSocketServer(WebSocketServer);
+
+            return true;
+
+        }
 
         #endregion
 
@@ -984,6 +1030,43 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
         /// </summary>
         /// <param name="SshServer">The SSH server.</param>
         protected virtual void WireSshServer(WWCPSshServer SshServer)
+        { }
+
+        #endregion
+
+        #region (protected virtual) UnwireWebSocketServer(WebSocketServer) / UnwireWebSocketClient(WebSocketClient) / UnwireSshClient(SshClient) / UnwireSshServer(SshServer)
+
+        // What a kind of node wired in Wire... it unwires here: a server or a
+        // client that is no longer this node's - detached, or disconnected for
+        // good - is no longer heard by it. Otherwise a server handed on to
+        // another node is heard, and answered, twice.
+
+        /// <summary>
+        /// Unwire a WebSocket server detached from this node - nothing, here.
+        /// </summary>
+        /// <param name="WebSocketServer">The WebSocket server.</param>
+        protected virtual void UnwireWebSocketServer(IWWCPWebSocketServer WebSocketServer)
+        { }
+
+        /// <summary>
+        /// Unwire a WebSocket client this node let go of - nothing, here.
+        /// </summary>
+        /// <param name="WebSocketClient">The WebSocket client.</param>
+        protected virtual void UnwireWebSocketClient(IWWCPWebSocketClient WebSocketClient)
+        { }
+
+        /// <summary>
+        /// Unwire an SSH client this node let go of - nothing, here.
+        /// </summary>
+        /// <param name="SshClient">The SSH client.</param>
+        protected virtual void UnwireSshClient(WWCPSshClient SshClient)
+        { }
+
+        /// <summary>
+        /// Unwire an SSH server detached from this node - nothing, here.
+        /// </summary>
+        /// <param name="SshServer">The SSH server.</param>
+        protected virtual void UnwireSshServer(WWCPSshServer SshServer)
         { }
 
         #endregion
