@@ -642,6 +642,10 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
             // the client comes back from - see ReconnectPolicy.
             wwcpWebSocketClient.ReconnectPolicy ??= ReconnectPolicy;
 
+            // Wired by the kind of node before it connects, so that what the far
+            // end says the moment it has accepted the connection is heard.
+            WireWebSocketClient(wwcpWebSocketClient);
+
             // Who the server is, and how to reach it, is written down the moment it
             // has accepted the upgrade and before the first frame from it is read -
             // and again for the connection every reconnect opens. Written down once
@@ -735,6 +739,9 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
 
             lock (wwcpSshClients)
                 wwcpSshClients.Add(SshClient);
+
+            // Wired by the kind of node before it connects, as a WebSocket client is.
+            WireSshClient(SshClient);
 
             var routingNetworkingNodeIds = RoutingNetworkingNodeIds?.ToArray() ?? [];
 
@@ -873,6 +880,9 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
             lock (wwcpSshServers)
                 wwcpSshServers.Add(SshServer);
 
+            // Wired by the kind of node, as a WebSocket server is.
+            WireSshServer(SshServer);
+
             SshServer.OnNetworkingNodeConnectionAccepted += (timestamp, transport, connection, networkingNodeId, networkingMode, eventTrackingId, cancellationToken) => {
 
                 // A newer connection of the same networking node replaces the older one: the server has
@@ -947,6 +957,34 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
         public Boolean DetachWebSocketServer(IWWCPWebSocketServer WebSocketServer)
 
             => wwcpWebSocketServers.Remove(WebSocketServer);
+
+        #endregion
+
+        #region (protected virtual) WireWebSocketClient(WebSocketClient) / WireSshClient(SshClient) / WireSshServer(SshServer)
+
+        /// <summary>
+        /// Wire a WebSocket client of this node, before it connects: where a kind
+        /// of node hears what comes in over it - nothing, here.
+        /// </summary>
+        /// <param name="WebSocketClient">The WebSocket client.</param>
+        protected virtual void WireWebSocketClient(IWWCPWebSocketClient WebSocketClient)
+        { }
+
+        /// <summary>
+        /// Wire an SSH client of this node, before it connects: where a kind of
+        /// node hears what comes in over it - nothing, here.
+        /// </summary>
+        /// <param name="SshClient">The SSH client.</param>
+        protected virtual void WireSshClient(WWCPSshClient SshClient)
+        { }
+
+        /// <summary>
+        /// Wire an SSH server of this node, as it is attached: where a kind of
+        /// node hears what comes in over it - nothing, here.
+        /// </summary>
+        /// <param name="SshServer">The SSH server.</param>
+        protected virtual void WireSshServer(WWCPSshServer SshServer)
+        { }
 
         #endregion
 

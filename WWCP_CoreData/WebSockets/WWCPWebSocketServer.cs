@@ -1577,7 +1577,7 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
 
         #endregion
 
-        #region (protected) GetConnectionsFor             (DestinationId)
+        #region GetConnectionsFor             (DestinationId)
 
         /// <summary>
         /// The live connections a message for the given networking node goes over: its own, or those of the
@@ -1586,7 +1586,7 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
         /// sender is told so as of a node this server does not know.
         /// </summary>
         /// <param name="DestinationId">A networking node.</param>
-        protected IEnumerable<WebSocketServerConnection> GetConnectionsFor(NetworkingNode_Id DestinationId)
+        public IEnumerable<WebSocketServerConnection> GetConnectionsFor(NetworkingNode_Id DestinationId)
         {
 
             if (DestinationId == NetworkingNode_Id.Zero)
