@@ -322,11 +322,29 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.NetworkingNode
         /// leave the thread pool free: what is given to it meanwhile is done
         /// at once, and it needs hardly a thread more than before.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// "Hardly a thread more" is counted from the number of processors. Some
+        /// hundred ticks coming at once fill the pool up to about one thread
+        /// per processor, whatever the ticks do: 14 more threads with 16
+        /// processors, 30 with 32, 44 with 64 (DOTNET_PROCESSOR_COUNT). A tick
+        /// that holds its thread while it waits takes one for every node: 300.
+        /// </para>
+        /// <para>
+        /// A fixed bound of 30 more threads was what a machine with 16 cores
+        /// needed and only just: it failed with 31 once in a whole run of the
+        /// superproject's suites, and always with 32 processors or more.
+        /// </para>
+        /// </remarks>
         [Test]
         public async Task ManyNodesWaitingInTheirTicksHoldNoThread()
         {
 
             const Int32 count = 300;
+
+            // What some hundred ticks take of the pool by themselves, and a
+            // tenth of a thread per node above that.
+            var allowed       = Environment.ProcessorCount + count / 10;
 
             var threadsBefore = ThreadPool.ThreadCount;
 
@@ -349,7 +367,7 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.NetworkingNode
             Assert.Multiple(() => {
                 Assert.That(done,                                   Is.True);
                 Assert.That(watch.Elapsed,                          Is.LessThan(TimeSpan.FromSeconds(1)),  "something given to the thread pool waited for a thread");
-                Assert.That(ThreadPool.ThreadCount - threadsBefore, Is.LessThan(count / 10),               "the thread pool grew by a thread for many of the nodes");
+                Assert.That(ThreadPool.ThreadCount - threadsBefore, Is.LessThan(allowed),                  "the thread pool grew by a thread for many of the nodes");
                 Assert.That(nodes.All(node => node.Maintained == 1 && node.Heartbeats == 1), Is.True,     "a tick was not left out");
             });
 
