@@ -788,6 +788,27 @@ namespace cloud.charging.open.protocols.WWCP
 
     #endregion
 
+    #region ActionCondition
+
+    /// <summary>
+    /// What a protocol says of an action a rights profile allowed, and that no
+    /// list can say: why it is not done after all, or null where it may be.
+    /// </summary>
+    /// <remarks>
+    /// Asked of a peer's connection with the ids of both - the node passes
+    /// ids, as WWCP_CoreData knows nothing of its peers; the protocol looks up
+    /// what it needs, the certificate or the root CA of that peer. Asked of a
+    /// login's connection with both null.
+    /// </remarks>
+    /// <param name="ConnectionId">The id of the endpoint of the peer the message goes over, or null for a login.</param>
+    /// <param name="PeerId">The id of the peer, or null for a login.</param>
+    /// <param name="Payload">What the message carries, where it is JSON; null otherwise.</param>
+    public delegate String? ActionCondition(String?   ConnectionId,
+                                            String?   PeerId,
+                                            JObject?  Payload);
+
+    #endregion
+
     #region ActionPermission
 
     /// <summary>
@@ -824,27 +845,83 @@ namespace cloud.charging.open.protocols.WWCP
         /// </summary>
         public Func<IEnumerable<String>>?       AdditionalPermissions    { get; }
 
+        /// <summary>
+        /// When set: the variant of the action this entry is, by a name a
+        /// rights profile can give it as "Action:Qualifier" - the purpose
+        /// "ChargingStationExternalConstraints" of a SetChargingProfile, say,
+        /// which its conditions (<see cref="Where"/>) match. Such an entry of a
+        /// profile allows this variant alone; the name of the action alone
+        /// allows every variant.
+        /// </summary>
+        public String?                          Qualifier                { get; }
+
+        /// <summary>
+        /// When set: what is asked once a rights profile allowed the action,
+        /// and that only the protocol can say - that the certificate a peer
+        /// installs is its own, say. It narrows what the profile allows, and
+        /// never widens it.
+        /// </summary>
+        public ActionCondition?                 Condition                { get; }
+
         public ActionPermission(String                        Action,
                                 IEnumerable<String>           Permissions,
                                 IEnumerable<FieldCondition>?  Where                   = null,
                                 Func<IEnumerable<String>>?    AdditionalPermissions   = null,
-                                String?                       RefusedBecause          = null)
+                                String?                       RefusedBecause          = null,
+                                String?                       Qualifier               = null,
+                                ActionCondition?              Condition               = null)
         {
 
             if (Action.IsNullOrEmpty() || Action == MessagePolicyEntry.AnyAction)
                 throw new ArgumentException("A permission is asked for one action!", nameof(Action));
+
+            if (Qualifier is not null && !IsQualifier(Qualifier))
+                throw new ArgumentException($"'{Qualifier}' can be no qualifier: a letter, then letters, digits, '-', '_' or '.'!", nameof(Qualifier));
 
             this.Action                 = Action;
             this.Permissions            = [.. Permissions];
             this.Where                  = [.. Where ?? []];
             this.AdditionalPermissions  = AdditionalPermissions;
             this.RefusedBecause         = RefusedBecause;
+            this.Qualifier              = Qualifier;
+            this.Condition              = Condition;
 
             foreach (var permission in this.Permissions)
                 if (!SignerPermissions.IsPermission(permission))
                     throw new ArgumentException($"'{permission}' is not a permission: a resource and an operation, as in \"reset:run\"!", nameof(Permissions));
 
         }
+
+        /// <summary>
+        /// Whether the text can be a qualifier: a letter, then letters, digits,
+        /// '-', '_' or '.', at most 100 characters.
+        /// </summary>
+        public static Boolean IsQualifier(String? Text)
+
+            => Text is { Length: > 0 and <= 100 } &&
+               Char.IsAsciiLetter(Text[0]) &&
+               Text.All(character => Char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
+
+        /// <summary>
+        /// How a rights profile names this entry: "Action:Qualifier", or the
+        /// action alone where it has no qualifier.
+        /// </summary>
+        public String QualifiedName
+            => Qualifier is null ? Action : $"{Action}:{Qualifier}";
+
+        /// <summary>
+        /// This entry, as the given variant of its action.
+        /// </summary>
+        /// <param name="Qualifier">What a rights profile calls the variant: "ChargingStationExternalConstraints".</param>
+        public ActionPermission Qualified(String Qualifier)
+            => new (Action, Permissions, Where, AdditionalPermissions, RefusedBecause, Qualifier, Condition);
+
+        /// <summary>
+        /// This entry, allowed only where the given condition says so as well.
+        /// </summary>
+        /// <param name="Condition">What only the protocol can say: why not, or null.</param>
+        public ActionPermission If(ActionCondition Condition)
+            => new (Action, Permissions, Where, AdditionalPermissions, RefusedBecause, Qualifier, Condition);
 
         /// <summary>
         /// The action needs the given permission.
