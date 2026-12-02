@@ -1464,17 +1464,15 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
 
         #region NextRequestId
 
+        /// <summary>
+        /// A request id of its own for the next request of this node: the one
+        /// the counter was incremented to by this call, not whatever it says by
+        /// the time it is read again - two requests made at once would get the
+        /// same.
+        /// </summary>
         public Request_Id NextRequestId
-        {
-            get
-            {
 
-                Interlocked.Increment(ref internalRequestId);
-
-                return Request_Id.Parse(internalRequestId.ToString());
-
-            }
-        }
+            => Request_Id.Parse(Interlocked.Increment(ref internalRequestId).ToString());
 
         #endregion
 
