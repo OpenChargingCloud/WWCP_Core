@@ -856,6 +856,17 @@ namespace cloud.charging.open.protocols.WWCP
         public String?                          Qualifier                { get; }
 
         /// <summary>
+        /// When set: the entry has a variant for every qualifier, read off the
+        /// message - the vendorId of a DataTransfer, say, whose vendors are
+        /// not known beforehand. A rights profile gives one of them as
+        /// "Action:Qualifier", which allows the messages this reads that
+        /// qualifier off; the name of the action alone allows them all. A
+        /// message it reads no qualifier off - null, or no qualifier at all -
+        /// is allowed by the name of the action alone.
+        /// </summary>
+        public Func<JObject?, String?>?         QualifierOf              { get; }
+
+        /// <summary>
         /// When set: what is asked once a rights profile allowed the action,
         /// and that only the protocol can say - that the certificate a peer
         /// installs is its own, say. It narrows what the profile allows, and
@@ -869,7 +880,8 @@ namespace cloud.charging.open.protocols.WWCP
                                 Func<IEnumerable<String>>?    AdditionalPermissions   = null,
                                 String?                       RefusedBecause          = null,
                                 String?                       Qualifier               = null,
-                                ActionCondition?              Condition               = null)
+                                ActionCondition?              Condition               = null,
+                                Func<JObject?, String?>?      QualifierOf             = null)
         {
 
             if (Action.IsNullOrEmpty() || Action == MessagePolicyEntry.AnyAction)
@@ -878,6 +890,9 @@ namespace cloud.charging.open.protocols.WWCP
             if (Qualifier is not null && !IsQualifier(Qualifier))
                 throw new ArgumentException($"'{Qualifier}' can be no qualifier: a letter, then letters, digits, '-', '_' or '.'!", nameof(Qualifier));
 
+            if (Qualifier is not null && QualifierOf is not null)
+                throw new ArgumentException("An entry is one variant, or has a variant for every qualifier - not both!", nameof(QualifierOf));
+
             this.Action                 = Action;
             this.Permissions            = [.. Permissions];
             this.Where                  = [.. Where ?? []];
@@ -885,6 +900,7 @@ namespace cloud.charging.open.protocols.WWCP
             this.RefusedBecause         = RefusedBecause;
             this.Qualifier              = Qualifier;
             this.Condition              = Condition;
+            this.QualifierOf            = QualifierOf;
 
             foreach (var permission in this.Permissions)
                 if (!SignerPermissions.IsPermission(permission))
@@ -910,18 +926,46 @@ namespace cloud.charging.open.protocols.WWCP
             => Qualifier is null ? Action : $"{Action}:{Qualifier}";
 
         /// <summary>
+        /// How a rights profile names this entry for the given message:
+        /// "Action:Qualifier", with the qualifier read off the message where
+        /// the entry has a variant for every qualifier, or the action alone
+        /// where it has none, or none can be read off.
+        /// </summary>
+        /// <param name="Payload">What the message carries, where it is JSON; null otherwise.</param>
+        public String QualifiedNameFor(JObject? Payload)
+        {
+
+            if (QualifierOf is null)
+                return QualifiedName;
+
+            var qualifier = QualifierOf(Payload);
+
+            return IsQualifier(qualifier) ? $"{Action}:{qualifier}" : Action;
+
+        }
+
+        /// <summary>
         /// This entry, as the given variant of its action.
         /// </summary>
         /// <param name="Qualifier">What a rights profile calls the variant: "ChargingStationExternalConstraints".</param>
         public ActionPermission Qualified(String Qualifier)
-            => new (Action, Permissions, Where, AdditionalPermissions, RefusedBecause, Qualifier, Condition);
+            => new (Action, Permissions, Where, AdditionalPermissions, RefusedBecause, Qualifier, Condition, QualifierOf);
+
+        /// <summary>
+        /// This entry, with a variant for every qualifier the given function
+        /// reads off a message: "DataTransfer:com.vendor" for the vendorId
+        /// "com.vendor".
+        /// </summary>
+        /// <param name="QualifierOf">The qualifier of a message, or null where it has none.</param>
+        public ActionPermission QualifiedBy(Func<JObject?, String?> QualifierOf)
+            => new (Action, Permissions, Where, AdditionalPermissions, RefusedBecause, Qualifier, Condition, QualifierOf);
 
         /// <summary>
         /// This entry, allowed only where the given condition says so as well.
         /// </summary>
         /// <param name="Condition">What only the protocol can say: why not, or null.</param>
         public ActionPermission If(ActionCondition Condition)
-            => new (Action, Permissions, Where, AdditionalPermissions, RefusedBecause, Qualifier, Condition);
+            => new (Action, Permissions, Where, AdditionalPermissions, RefusedBecause, Qualifier, Condition, QualifierOf);
 
         /// <summary>
         /// The action needs the given permission.
