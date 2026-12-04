@@ -113,7 +113,12 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
 
             server  = await TestPorts.Start(freePort => {
 
-                var server = new Server(freePort);
+                var server = new Server(freePort) {
+                                 // Newest wins without a probe: what is told here is
+                                 // what becomes of the books once it has, see
+                                 // DuplicateConnectionTests for whether it does.
+                                 DuplicatePolicy = WebSocketDuplicatePolicy.Replace
+                             };
 
                 server.OnNetworkingNodeWebSocketConnectionAccepted += (_, _, connection, _, _, _, _, _) => {
                     accepted.Enqueue(connection);
