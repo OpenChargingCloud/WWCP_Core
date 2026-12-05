@@ -453,6 +453,61 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.SSH
 
         #endregion
 
+        #region AStationKeptOutAtItsFirstConnect_IsToldOfEveryRefusal_InARow()
+
+        /// <summary>
+        /// A station refused as "connection-exists" at its first connect keeps trying by itself, and says of
+        /// every refusal how many there were in a row and when it tries again - no sooner than the server
+        /// said (white paper "EVQI Transport", section 12.6). Once the older connection is gone, it gets in,
+        /// and the count starts again.
+        /// </summary>
+        [Test]
+        public async Task AStationKeptOutAtItsFirstConnect_IsToldOfEveryRefusal_InARow()
+        {
+
+            sshServer    = csms!.AttachSshServer(new WWCPSshServer(csms, new SshMessageServerOptions {
+                                                                             Subsystem            = WWCPSshServer.WWCPSubsystem,
+                                                                             ProbeTimeout         = TimeSpan.FromSeconds(1),
+                                                                             DuplicateRetryAfter  = TimeSpan.FromSeconds(1)
+                                                                         }));
+
+            var station  = Station("CS001");
+            var older    = Client(station, User_Id.Parse("CS001"));
+            var newer    = Client(station, User_Id.Parse("CS001"), Reconnect: new WebSocketClientReconnectPolicy(InitialDelay: TimeSpan.FromMilliseconds(100), MaxDelay: TimeSpan.FromMilliseconds(200)));
+
+            var told     = new ConcurrentQueue<(WebSocketDuplicateSignal Signal, UInt32 RefusalsInARow, TimeSpan? Next)>();
+            newer.OnDuplicateSignal += (_, _, signal, refusalsInARow, next, _) => { told.Enqueue((signal, refusalsInARow, next)); return Task.CompletedTask; };
+
+            var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            newer.OnConnected += (_, _, _, _, _, _, _) => { connected.TrySetResult(); return Task.CompletedTask; };
+
+            await station.ConnectSshClient(older, NextHopNetworkingNodeId: csmsId);
+
+            var olderServerSide = await Registered(cs001);
+
+            Assert.That(async () => await station.ConnectSshClient(newer, NextHopNetworkingNodeId: csmsId), Throws.InstanceOf<SshMessageRefusedException>());
+
+            await Until(() => told.Count >= 3, "Three refusals told");
+
+            var refusals = told.ToArray();
+
+            Assert.Multiple(() => {
+                Assert.That(refusals.Select(one => one.Signal),          Is.All.EqualTo(WebSocketDuplicateSignal.Refused));
+                Assert.That(refusals.Select(one => one.RefusalsInARow),  Is.EqualTo(Enumerable.Range(1, refusals.Length).Select(n => (UInt32) n)));
+                Assert.That(refusals.Select(one => one.Next),            Is.All.GreaterThanOrEqualTo(TimeSpan.FromSeconds(1)), "Sooner than the server said.");
+                Assert.That(olderServerSide.IsAlive,                     Is.True);
+            });
+
+            await older.Close();
+
+            await Within(connected.Task, "The newer connection, once the older is gone");
+
+            Assert.That(newer.MessageClient.DuplicateRefusalsInARow, Is.Zero);
+
+        }
+
+        #endregion
+
         #region AStationActingForItself_AndALocalControllerForIt_AreServedSideBySide()
 
         /// <summary>
@@ -603,6 +658,51 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.SSH
             await Until(() => !sshServer.ConnectedNetworkingNodeIds.Any(), "The newer connection's end at the server");
 
             Assert.That(sshServer.GetConnectionsFor(cs001), Is.Empty);
+
+        }
+
+        #endregion
+
+        #region WithReplace_TheOlderIsToldItWasSuperseded_AndStaysAway()
+
+        /// <summary>
+        /// The older connection, closed with 4000, is told so - and stays away for its SupersededBackOff
+        /// rather than taking the newer one's place at once.
+        /// </summary>
+        [Test]
+        public async Task WithReplace_TheOlderIsToldItWasSuperseded_AndStaysAway()
+        {
+
+            sshServer    = csms!.AttachSshServer(new WWCPSshServer(csms, DuplicatePolicy: SshDuplicatePolicy.Replace));
+
+            var station  = Station("CS001");
+            var older    = Client(station, User_Id.Parse("CS001"), Reconnect: new WebSocketClientReconnectPolicy(InitialDelay:       TimeSpan.FromMilliseconds(100),
+                                                                                                                 MaxDelay:           TimeSpan.FromMilliseconds(200),
+                                                                                                                 SupersededBackOff:  TimeSpan.FromSeconds(30)));
+            var newer    = Client(station, User_Id.Parse("CS001"));
+
+            var told     = new TaskCompletionSource<(WebSocketDuplicateSignal Signal, TimeSpan? Next)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            older.OnDuplicateSignal += (_, _, signal, _, next, _) => { told.TrySetResult((signal, next)); return Task.CompletedTask; };
+
+            await station.ConnectSshClient(older, NextHopNetworkingNodeId: csmsId);
+
+            var olderServerSide = await Registered(cs001);
+
+            await station.ConnectSshClient(newer, NextHopNetworkingNodeId: csmsId);
+
+            var newerServerSide = await Registered(cs001, Besides: olderServerSide);
+
+            var (signal, next) = await Within(told.Task, "The older client hearing that it was superseded");
+
+            // Back within a fifth of a second, it would have taken the newer one's place by now.
+            await Task.Delay(TimeSpan.FromSeconds(1));
+
+            Assert.Multiple(() => {
+                Assert.That(signal,                                Is.EqualTo(WebSocketDuplicateSignal.Superseded));
+                Assert.That(next,                                  Is.GreaterThanOrEqualTo(TimeSpan.FromSeconds(30)));
+                Assert.That(newerServerSide.IsAlive,               Is.True);
+                Assert.That(sshServer!.GetConnectionsFor(cs001),   Is.EqualTo(new[] { newerServerSide }));
+            });
 
         }
 
