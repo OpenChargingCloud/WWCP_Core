@@ -57,6 +57,16 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
     /// <summary>
     /// The WWCP HTTP WebSocket server.
     /// </summary>
+    /// <remarks>
+    /// What a second connection of an identity that is still connected gets is Hermod's WebSocket
+    /// server's to decide, by its DuplicatePolicy (white paper "EVQI Transport", chapter 12). By
+    /// default it probes the older connection with a ping: one that answers stays, and the newer is
+    /// refused with 409 and a Retry-After; one that does not is closed as unresponsive (4001), and the
+    /// newer is served. The identity is the pair of who signed in and the networking node it connects
+    /// as (<see cref="DuplicateIdentityOf"/>), as over SSH: neither alone. The login alone would refuse
+    /// the second station a local controller connects under its one login; the networking node alone
+    /// would refuse a station's direct connection while a local controller is connected for it.
+    /// </remarks>
     public partial class WWCPWebSocketServer : WebSocketServer,
                                                IWWCPWebSocketServer
     {
@@ -85,6 +95,11 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
         /// only, see RequireACertificateOf.
         /// </summary>
         private   readonly ConcurrentDictionary<NetworkingNode_Id, Byte>  certificateOnly  = [];
+
+        /// <summary>
+        /// How often each identity had a second connection, by what it got: see DuplicateConnectionsOf.
+        /// </summary>
+        private   readonly ConcurrentDictionary<(String Identity, WebSocketDuplicateDecision Decision), UInt64>  duplicateConnections  = [];
 
         #endregion
 
@@ -383,6 +398,7 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
             base.OnNewWebSocketConnection       += ProcessNewWebSocketConnection;
             base.OnCloseMessageReceived         += ProcessCloseMessage;
             base.OnTCPConnectionClosed          += ProcessTCPConnectionClosed;
+            base.OnDuplicateConnection          += CountDuplicateConnection;
 
             // Text and binary messages are received via the
             // ProcessTextMessage/ProcessBinaryMessage overrides!
@@ -1091,30 +1107,13 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
 
                 #region Register new NetworkingNode
 
-                // The connections it replaces are taken off the books in the same
-                // step that puts it on them, and are closed only afterwards: the
-                // networking node is never without a connection in between, and
-                // whatever the end of a replaced connection sets off finds the
-                // newer one in its place, see Forget.
-                foreach (var replacedConnection in Register(networkingNodeId.Value, Connection))
-                {
-
-                    DebugX.Log($"{nameof(WWCPWebSocketServer)} Duplicate networking node '{networkingNodeId.Value}' detected: Closing the older connection from {replacedConnection.RemoteSocket}!");
-
-                    try
-                    {
-                        await replacedConnection.Close(
-                                  WebSocketFrame.ClosingStatusCode.NormalClosure,
-                                  "Newer connection detected!",
-                                  CancellationToken
-                              );
-                    }
-                    catch (Exception e)
-                    {
-                        DebugX.Log($"{nameof(WWCPWebSocketServer)} Closing old HTTP WebSocket connection from {replacedConnection.RemoteSocket} failed: {e.Message}");
-                    }
-
-                }
+                // Whether an older connection of its identity had to go, Hermod
+                // has decided before it got here - and closes that one itself,
+                // see DuplicateIdentityOf. One it replaced is taken off the books
+                // in the same step that puts this one on them: the networking
+                // node is never without a connection in between, and whatever the
+                // end of the replaced one sets off finds this one in its place.
+                Register(networkingNodeId.Value, Connection);
 
                 #endregion
 
@@ -1294,15 +1293,18 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
 
         /// <summary>
         /// Make the given connection a connection to the given networking node,
-        /// and return the connections to it that the new one replaces.
+        /// beside those of it Hermod still serves under their identity: those of
+        /// other logins, and more than one of the same where its policy lets
+        /// them be served side by side. One it no longer serves - replaced, its
+        /// end not yet told - is dropped from the books here already.
         /// </summary>
         /// <remarks>
         /// The entry of a networking node is never changed, only replaced by a
         /// new one, and only if it is still the entry that was read: whoever
         /// registers or forgets a connection at the same time does not undo it.
         /// </remarks>
-        private IEnumerable<WebSocketServerConnection> Register(NetworkingNode_Id          NetworkingNodeId,
-                                                                WebSocketServerConnection  Connection)
+        private void Register(NetworkingNode_Id          NetworkingNodeId,
+                              WebSocketServerConnection  Connection)
         {
             while (true)
             {
@@ -1310,9 +1312,8 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
                 if (connectedNetworkingNodes.TryGetValue(NetworkingNodeId, out var current))
                 {
 
-                    var others    = current.WebSocketServerConnections.Where(connection => !ReferenceEquals(connection, Connection)).ToArray();
-                    var replaced  = others.Where(connection =>  Supersedes(Connection, connection)).ToArray();
-                    var kept      = others.Where(connection => !Supersedes(Connection, connection));
+                    var kept = current.WebSocketServerConnections.
+                                   Where(connection => !ReferenceEquals(connection, Connection) && StillServed(connection));
 
                     if (connectedNetworkingNodes.TryUpdate(
                             NetworkingNodeId,
@@ -1323,7 +1324,7 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
                             current
                         ))
                     {
-                        return replaced;
+                        return;
                     }
 
                 }
@@ -1336,7 +1337,7 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
                              )
                          ))
                 {
-                    return [];
+                    return;
                 }
 
             }
@@ -1344,21 +1345,20 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
 
         #endregion
 
-        #region (private static) Supersedes               (Newer, Older)
+        #region (private) StillServed                     (Connection)
 
         /// <summary>
-        /// Whether a newer connection of a networking node replaces an older one.
+        /// Whether Hermod still serves the given connection: not when it was
+        /// replaced by a newer one of its identity, whose end has not been told
+        /// yet - Hermod takes it for dead, and off the books of its identity, in
+        /// the step that lets the newer one in. A connection without an identity
+        /// was never judged, and is served until it ends.
         /// </summary>
-        /// <remarks>
-        /// Newest wins, per networking node: every one. A networking node with
-        /// several connections at once - one per channel, as in the EVQI
-        /// transport - will need the newest to win per channel instead, and
-        /// this is the one place that has to say so.
-        /// </remarks>
-        private static Boolean Supersedes(WebSocketServerConnection  Newer,
-                                          WebSocketServerConnection  Older)
+        private Boolean StillServed(WebSocketServerConnection Connection)
 
-            => true;
+            => Connection.IsAlive &&
+               (IdentityOf(Connection) is not String identity ||
+                ConnectionsOf(identity).Any(served => ReferenceEquals(served, Connection)));
 
         #endregion
 
@@ -1471,6 +1471,79 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
             => CertificateIdentityOf(Connection, Request) is NetworkingNode_Id fromCertificate
                    ? Task.FromResult<String?>(fromCertificate.ToString())
                    : base.AuthenticateAsync(Connection, Request, CancellationToken);
+
+        #endregion
+
+        #region (protected override) DuplicateIdentityOf  (Connection, Request)
+
+        /// <summary>
+        /// The identity a second connection is judged by: the networking node that
+        /// signed in and the one it connects as - the same one where it acts for
+        /// nobody else, or where it showed no credentials and is the networking
+        /// node its path names - as <see cref="SSH.WWCPSshServer.IdentityOf"/> writes
+        /// it for SSH. None, where the connection names no networking node, or
+        /// one its credentials may not connect as: it is not registered, and is
+        /// closed once its 101 has gone out, see RegisterNewWebSocketConnection.
+        /// </summary>
+        protected override WebSocketDuplicateIdentity? DuplicateIdentityOf(WebSocketServerConnection  Connection,
+                                                                           HTTPRequest                Request)
+        {
+
+            var (fromPath, fromCredentials) = IdentitiesOf(Connection, Request);
+
+            if ((fromPath ?? fromCredentials) is not NetworkingNode_Id networkingNodeId)
+                return null;
+
+            var login = fromCredentials ?? networkingNodeId;
+
+            if (login != networkingNodeId && !MayActFor(login, networkingNodeId))
+                return null;
+
+            return new WebSocketDuplicateIdentity(SSH.WWCPSshServer.IdentityOf(login, networkingNodeId));
+
+        }
+
+        #endregion
+
+        #region DuplicateConnectionsOf                    (Identity)
+
+        /// <summary>
+        /// How often the given identity - see <see cref="DuplicateIdentityOf"/> -
+        /// had a second connection while it was connected, by what that one got:
+        /// replaced the older, after the probe or without one, was served beside
+        /// it, or was refused. Each since this server was made.
+        /// </summary>
+        /// <param name="Identity">An identity, e.g. ["lc-1","cs001"].</param>
+        public IReadOnlyDictionary<WebSocketDuplicateDecision, UInt64> DuplicateConnectionsOf(String Identity)
+
+            => duplicateConnections.
+                   Where       (counter => counter.Key.Identity == Identity).
+                   ToDictionary(counter => counter.Key.Decision,
+                                counter => counter.Value);
+
+        #endregion
+
+        #region (private) CountDuplicateConnection        (Timestamp, Server, Duplicate, CancellationToken)
+
+        /// <summary>
+        /// Count a second connection of an identity. Hermod has logged it already:
+        /// the identity, the remote sockets, the login and what was decided.
+        /// </summary>
+        private Task CountDuplicateConnection(DateTimeOffset                Timestamp,
+                                              AWebSocketEndpoint            Server,
+                                              WebSocketDuplicateConnection  Duplicate,
+                                              CancellationToken             CancellationToken)
+        {
+
+            duplicateConnections.AddOrUpdate(
+                (Duplicate.Identity, Duplicate.Decision),
+                1,
+                (_, count) => count + 1
+            );
+
+            return Task.CompletedTask;
+
+        }
 
         #endregion
 

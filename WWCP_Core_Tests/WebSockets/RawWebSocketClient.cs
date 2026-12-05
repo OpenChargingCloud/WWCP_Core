@@ -42,8 +42,10 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
 
         #region Data
 
-        private readonly TcpClient  tcp;
-        private readonly Stream     stream;
+        private readonly TcpClient                     tcp;
+        private readonly Stream                        stream;
+        private readonly SemaphoreSlim                 sending  = new (1, 1);
+        private readonly TaskCompletionSource<UInt16?>  closed   = new (TaskCreationOptions.RunContinuationsAsynchronously);
 
         #endregion
 
@@ -53,6 +55,12 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
         /// The status code the server answered the upgrade with.
         /// </summary>
         public Int32   StatusCode    { get; }
+
+        /// <summary>
+        /// The head of the server's answer to the upgrade: its status line and
+        /// its header lines.
+        /// </summary>
+        public String  Head          { get; }
 
         /// <summary>
         /// The local TCP port of this client, which is the remote port of its
@@ -66,12 +74,13 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
 
         private RawWebSocketClient(TcpClient  TCP,
                                    Stream     Stream,
-                                   Int32      StatusCode)
+                                   String     Head)
         {
 
             this.tcp         = TCP;
             this.stream      = Stream;
-            this.StatusCode  = StatusCode;
+            this.Head        = Head;
+            this.StatusCode  = StatusCodeOf(Head);
             this.LocalPort   = IPPort.Parse(((IPEndPoint) TCP.Client.LocalEndPoint!).Port);
 
         }
@@ -150,7 +159,7 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
             return new RawWebSocketClient(
                        tcp,
                        stream,
-                       await ReadStatusCode(stream)
+                       await ReadHead(stream)
                    );
 
         }
@@ -182,7 +191,7 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
             for (var i = 0; i < payload.Length; i++)
                 frame[header.Length + 4 + i] = (Byte) (payload[i] ^ mask[i % 4]);
 
-            await stream.WriteAsync(frame);
+            await Send(frame);
 
         }
 
@@ -209,9 +218,77 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
             for (var i = 0; i < payload.Length; i++)
                 frame[6 + i] = (Byte) (payload[i] ^ mask[i % 4]);
 
-            await stream.WriteAsync(frame);
+            await Send(frame);
 
         }
+
+        #endregion
+
+        #region HeaderValue(Name)
+
+        /// <summary>
+        /// The value of the given header of the server's answer to the upgrade,
+        /// or null.
+        /// </summary>
+        public String? HeaderValue(String Name)
+
+            => Head.Split("\r\n").
+                    Skip  (1).
+                    Select(line  => line.Split(':', 2)).
+                    Where (parts => parts.Length == 2 && parts[0].Trim().Equals(Name, StringComparison.OrdinalIgnoreCase)).
+                    Select(parts => parts[1].Trim()).
+                    FirstOrDefault();
+
+        #endregion
+
+        #region Read(AnswerPings)
+
+        /// <summary>
+        /// Read the server's frames from now on, in the background: answer each
+        /// ping with its pong, as a client that is alive does - or not, as one
+        /// does that has gone without its connection noticing - and take note of
+        /// the close frame, see <see cref="Closed"/>.
+        /// </summary>
+        /// <param name="AnswerPings">Whether to answer the server's pings.</param>
+        public void Read(Boolean AnswerPings)
+
+            => _ = Task.Run(async () => {
+
+                   try
+                   {
+                       while (true)
+                       {
+
+                           var (opcode, payload) = await ReadFrame();
+
+                           if (opcode == 0x8)
+                           {
+                               closed.TrySetResult(payload.Length >= 2 ? (UInt16) ((payload[0] << 8) | payload[1]) : null);
+                               return;
+                           }
+
+                           if (opcode == 0x9 && AnswerPings)
+                               await Send(Masked(0x8A, payload));
+
+                       }
+                   }
+                   catch
+                   {
+                       closed.TrySetResult(null);
+                   }
+
+               });
+
+        #endregion
+
+        #region Closed
+
+        /// <summary>
+        /// The status code of the server's close frame, once <see cref="Read"/>
+        /// has read it - or null, where the connection ended without one.
+        /// </summary>
+        public Task<UInt16?> Closed
+            => closed.Task;
 
         #endregion
 
@@ -241,18 +318,128 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
         #region Dispose()
 
         public void Dispose()
-            => tcp.Dispose();
+        {
+            tcp.Dispose();
+            sending.Dispose();
+        }
 
         #endregion
 
 
-        #region (private static) ReadStatusCode(Stream)
+        #region (private) Send(Frame)
+
+        private async Task Send(Byte[] Frame)
+        {
+
+            await sending.WaitAsync();
+
+            try
+            {
+                await stream.WriteAsync(Frame);
+            }
+            finally
+            {
+                sending.Release();
+            }
+
+        }
+
+        #endregion
+
+        #region (private static) Masked(FirstOctet, Payload)
+
+        /// <summary>
+        /// A frame of no more than 125 octets, masked as a client must.
+        /// </summary>
+        private static Byte[] Masked(Byte    FirstOctet,
+                                     Byte[]  Payload)
+        {
+
+            var mask   = RandomNumberGenerator.GetBytes(4);
+            var frame  = new Byte[2 + 4 + Payload.Length];
+
+            frame[0] = FirstOctet;
+            frame[1] = (Byte) (0x80 | Payload.Length);
+
+            Array.Copy(mask, 0, frame, 2, 4);
+
+            for (var i = 0; i < Payload.Length; i++)
+                frame[6 + i] = (Byte) (Payload[i] ^ mask[i % 4]);
+
+            return frame;
+
+        }
+
+        #endregion
+
+        #region (private) ReadFrame()
+
+        /// <summary>
+        /// Read one frame of the server, which a server does not mask.
+        /// </summary>
+        private async Task<(Int32 Opcode, Byte[] Payload)> ReadFrame()
+        {
+
+            var header  = await ReadExactly(2);
+            var length  = (UInt64) (header[1] & 0x7f);
+
+            if (length == 126)
+            {
+                var extended = await ReadExactly(2);
+                length = (UInt64) ((extended[0] << 8) | extended[1]);
+            }
+            else if (length == 127)
+            {
+                var extended = await ReadExactly(8);
+                length = 0;
+                foreach (var octet in extended)
+                    length = (length << 8) | octet;
+            }
+
+            return (header[0] & 0x0f, await ReadExactly(checked((Int32) length)));
+
+        }
+
+        #endregion
+
+        #region (private) ReadExactly(Count)
+
+        private async Task<Byte[]> ReadExactly(Int32 Count)
+        {
+
+            var buffer = new Byte[Count];
+
+            await stream.ReadExactlyAsync(buffer);
+
+            return buffer;
+
+        }
+
+        #endregion
+
+        #region (private static) StatusCodeOf(Head)
+
+        private static Int32 StatusCodeOf(String Head)
+        {
+
+            // "HTTP/1.1 101 Switching Protocols"
+            var statusLine = Head.Split("\r\n")[0].Split(' ');
+
+            return statusLine.Length > 1 && Int32.TryParse(statusLine[1], out var statusCode)
+                       ? statusCode
+                       : 0;
+
+        }
+
+        #endregion
+
+        #region (private static) ReadHead(Stream)
 
         /// <summary>
         /// Read the answer's head, one octet at a time, so that nothing after
         /// it is taken away from whoever reads the frames.
         /// </summary>
-        private static async Task<Int32> ReadStatusCode(Stream Stream)
+        private static async Task<String> ReadHead(Stream Stream)
         {
 
             using var timeout  = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -269,12 +456,7 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
 
             }
 
-            // "HTTP/1.1 101 Switching Protocols"
-            var statusLine = head.ToString().Split("\r\n")[0].Split(' ');
-
-            return statusLine.Length > 1 && Int32.TryParse(statusLine[1], out var statusCode)
-                       ? statusCode
-                       : 0;
+            return head.ToString();
 
         }
 
