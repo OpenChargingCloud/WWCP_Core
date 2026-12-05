@@ -197,6 +197,13 @@ namespace cloud.charging.open.protocols.WWCP.SSH
         /// </summary>
         public event OnWWCPSshConnectFailedDelegate?       OnConnectFailed;
 
+        /// <summary>
+        /// The server told of another connection of the client's identity (white paper "EVQI Transport",
+        /// section 12.6): a HELLO refused with "connection-exists", before the first connection or after a
+        /// connection ended, or a connection closed with 4000 (Superseded) or 4001 (Unresponsive).
+        /// </summary>
+        public event OnWWCPSshDuplicateSignalDelegate?     OnDuplicateSignal;
+
         #endregion
 
         #region Constructor(s)
@@ -246,6 +253,9 @@ namespace cloud.charging.open.protocols.WWCP.SSH
             // After a connection ended: the message client tries again by itself, and says so here.
             MessageClient.OnConnectFailed          += (timestamp, sender, error, attempt, nextAttemptIn, cancellationToken) =>
                                                           RaiseConnectFailed(error, attempt, nextAttemptIn);
+
+            MessageClient.OnDuplicateSignal        += (timestamp, sender, signal, refusalsInARow, nextAttemptIn, cancellationToken) =>
+                                                          RaiseDuplicateSignal(signal, refusalsInARow, nextAttemptIn);
 
             MessageClient.OnNewConnection          += async (timestamp, sender, connection, cancellationToken) => {
 
@@ -395,7 +405,17 @@ namespace cloud.charging.open.protocols.WWCP.SSH
             {
 
                 if (Interlocked.CompareExchange(ref retrying, 1, 0) == 0)
-                    _ = RetryAsync(policy, RetryAfterOf(e));
+                {
+
+                    // A server that refused with a "retryAfter" - "connection-exists" - is not asked again before then.
+                    var firstDelay = policy.DelayForAttempt(1, RetryAfterOf(e));
+
+                    if (SshMessageClient.IsDuplicateRefusal(e))
+                        await RaiseDuplicateSignal(WebSocketDuplicateSignal.Refused, MessageClient.DuplicateRefusalsInARow, firstDelay).ConfigureAwait(false);
+
+                    _ = RetryAsync(policy, firstDelay);
+
+                }
 
                 throw;
 
@@ -432,7 +452,7 @@ namespace cloud.charging.open.protocols.WWCP.SSH
 
         #endregion
 
-        #region (private) RetryAsync(Policy)
+        #region (private) RetryAsync(Policy, FirstDelay)
 
         /// <summary>
         /// Try to connect, as the policy says, until a connection is made - from which on the message client
@@ -440,18 +460,21 @@ namespace cloud.charging.open.protocols.WWCP.SSH
         /// "retryAfter" - "connection-exists" - is not asked again before then.
         /// </summary>
         /// <param name="Policy">How often and how soon to try again.</param>
-        /// <param name="RetryAfter">How long the server that refused the first attempt said to wait, if it said.</param>
+        /// <param name="FirstDelay">How long to wait before the first attempt: the policy's, or the server's retryAfter.</param>
         private async Task RetryAsync(WebSocketClientReconnectPolicy  Policy,
-                                      TimeSpan?                       RetryAfter   = null)
+                                      TimeSpan                        FirstDelay)
         {
             try
             {
+
+                var delay = FirstDelay;
+
                 for (var attempt = 1u; !stopping.IsCancellationRequested; attempt++)
                 {
 
                     try
                     {
-                        await Task.Delay(Later(Policy.DelayForAttempt(attempt), RetryAfter), stopping.Token);
+                        await Task.Delay(delay, stopping.Token);
                         await MessageClient.ConnectAsync(stopping.Token);
                         return;
                     }
@@ -468,14 +491,17 @@ namespace cloud.charging.open.protocols.WWCP.SSH
 
                         DebugX.Log($"{nameof(WWCPSshClient)} {TransportDescription}: Connecting failed (attempt {attempt}): {e.Message}");
 
-                        RetryAfter = RetryAfterOf(e);
-
                         var last = Policy.MaxAttempts is UInt32 maxAttempts && attempt >= maxAttempts;
+
+                        delay    = Policy.DelayForAttempt(attempt + 1, RetryAfterOf(e));
 
                         // Said, as the message client says it after a connection ended: before the first
                         // connection, a login the server turned away was tried again and again, and nobody
                         // heard of it.
-                        await RaiseConnectFailed(e, attempt, last ? null : Later(Policy.DelayForAttempt(attempt + 1), RetryAfter)).ConfigureAwait(false);
+                        await RaiseConnectFailed(e, attempt, last ? null : delay).ConfigureAwait(false);
+
+                        if (SshMessageClient.IsDuplicateRefusal(e))
+                            await RaiseDuplicateSignal(WebSocketDuplicateSignal.Refused, MessageClient.DuplicateRefusalsInARow, last ? null : delay).ConfigureAwait(false);
 
                         if (last)
                             return;
@@ -493,7 +519,7 @@ namespace cloud.charging.open.protocols.WWCP.SSH
         #endregion
 
 
-        #region (private static) RetryAfterOf(Error) / Later(Delay, RetryAfter)
+        #region (private static) RetryAfterOf(Error)
 
         /// <summary>
         /// How long a server that refused the HELLO said to wait - or null, where it was no such refusal.
@@ -501,16 +527,6 @@ namespace cloud.charging.open.protocols.WWCP.SSH
         private static TimeSpan? RetryAfterOf(Exception Error)
 
             => (Error as SshMessageRefusedException ?? Error.GetBaseException() as SshMessageRefusedException)?.RetryAfter;
-
-        /// <summary>
-        /// The later of the policy's delay and the server's retryAfter.
-        /// </summary>
-        private static TimeSpan Later(TimeSpan   Delay,
-                                      TimeSpan?  RetryAfter)
-
-            => RetryAfter is TimeSpan after && after > Delay
-                   ? after
-                   : Delay;
 
         #endregion
 
@@ -527,6 +543,27 @@ namespace cloud.charging.open.protocols.WWCP.SSH
                                   this,
                                   Error,
                                   Attempt,
+                                  NextAttemptIn,
+                                  CancellationToken.None
+                              ),
+                   nameof(WWCPSshClient)
+               );
+
+        #endregion
+
+        #region (private) RaiseDuplicateSignal(Signal, RefusalsInARow, NextAttemptIn)
+
+        private Task RaiseDuplicateSignal(WebSocketDuplicateSignal  Signal,
+                                          UInt32                    RefusalsInARow,
+                                          TimeSpan?                 NextAttemptIn)
+
+            => WWCPSshMessaging.RaiseAll(
+                   OnDuplicateSignal,
+                   handler => handler(
+                                  Timestamp.Now,
+                                  this,
+                                  Signal,
+                                  RefusalsInARow,
                                   NextAttemptIn,
                                   CancellationToken.None
                               ),

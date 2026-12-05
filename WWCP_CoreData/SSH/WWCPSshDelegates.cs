@@ -83,6 +83,24 @@ namespace cloud.charging.open.protocols.WWCP.SSH
                                                              CancellationToken      CancellationToken);
 
     /// <summary>
+    /// The server told a client over an SSH subsystem of another connection of the client's identity (white
+    /// paper "EVQI Transport", section 12.6): a HELLO refused with "connection-exists" - before the first
+    /// connection, or after a connection ended - or a connection closed with 4000 or 4001.
+    /// </summary>
+    /// <param name="Timestamp">When the client heard of it.</param>
+    /// <param name="Client">The client.</param>
+    /// <param name="Signal">What the server said.</param>
+    /// <param name="RefusalsInARow">How many HELLOs in a row were refused with "connection-exists" since the last connection.</param>
+    /// <param name="NextAttemptIn">When the client tries again; null where it does not.</param>
+    /// <param name="CancellationToken">A cancellation token.</param>
+    public delegate Task OnWWCPSshDuplicateSignalDelegate   (DateTimeOffset            Timestamp,
+                                                             WWCPSshClient             Client,
+                                                             WebSocketDuplicateSignal  Signal,
+                                                             UInt32                    RefusalsInARow,
+                                                             TimeSpan?                 NextAttemptIn,
+                                                             CancellationToken         CancellationToken);
+
+    /// <summary>
     /// A JSON message was received - over whatever transport.
     /// </summary>
     public delegate Task OnWWCPJSONMessageReceivedDelegate  (DateTimeOffset         Timestamp,
