@@ -63,6 +63,13 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
     /// the body's protected header, the payload and the ticket key's signature
     /// are the bytes as they came.
     /// </para>
+    /// <para>
+    /// Version 2 is what a station offline takes (white paper "Charging
+    /// Tickets", section 10.6): version 1 and the station's "challenge", 16
+    /// bytes it requires, signed by the ticket's key alone and countersigned
+    /// by nobody. A stop request of version 2 names the start it ends by the
+    /// SHA-256 of the start request of version 2 as it was sent.
+    /// </para>
     /// </remarks>
     public sealed class TicketRequest
     {
@@ -75,6 +82,12 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
 
         /// <summary>The version of the payload.</summary>
         public const Int32   Version            = 1;
+
+        /// <summary>The version of the payload a station offline takes: with the station's challenge.</summary>
+        public const Int32   OfflineVersion     = 2;
+
+        /// <summary>How long the challenge of a station is: 16 bytes.</summary>
+        public const Int32   ChallengeLength    = 16;
 
         /// <summary>The content types the body's protected header names.</summary>
         public const String  StartContentType   = "application/start-request+cbor";
@@ -110,8 +123,15 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
         /// <summary>The EVSE a start request names, as the roaming network names it; null in a stop request.</summary>
         public String?         EVSE      { get; }
 
-        /// <summary>The SHA-256 of the countersigned start a stop request ends; null in a start request.</summary>
+        /// <summary>The SHA-256 of the countersigned start a stop request ends; null in a start request.
+        /// In version 2: the SHA-256 of the start request of version 2 as it was sent.</summary>
         public Byte[]?         Start     { get; }
+
+        /// <summary>The version of the payload: 1, or 2 for a station offline.</summary>
+        public Int32           RequestVersion    { get; }
+
+        /// <summary>The 16 bytes the station gave as its challenge; version 2 alone, null in version 1.</summary>
+        public Byte[]?         Challenge         { get; }
 
         /// <summary>The nonce as hex, upper case.</summary>
         public String          NonceText
@@ -127,15 +147,19 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
                               DateTimeOffset  At,
                               Byte[]          Nonce,
                               String?         EVSE,
-                              Byte[]?         Start)
+                              Byte[]?         Start,
+                              Int32           RequestVersion,
+                              Byte[]?         Challenge)
         {
-            this.Message  = Message;
-            this.Type     = Type;
-            this.Ticket   = Ticket;
-            this.At       = At;
-            this.Nonce    = Nonce;
-            this.EVSE     = EVSE;
-            this.Start    = Start;
+            this.Message         = Message;
+            this.Type            = Type;
+            this.Ticket          = Ticket;
+            this.At              = At;
+            this.Nonce           = Nonce;
+            this.EVSE            = EVSE;
+            this.Start           = Start;
+            this.RequestVersion  = RequestVersion;
+            this.Challenge       = Challenge;
         }
 
         #endregion
@@ -144,17 +168,37 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
         #region (static) TryParse(Bytes, Type, out Request, out Error)
 
         /// <summary>
-        /// A start request ("StartRequest") or a stop request ("StopRequest"):
-        /// a COSE_Sign of its content type, its payload of its type and
-        /// version, with what that type has to name.
+        /// A start request ("StartRequest") or a stop request ("StopRequest")
+        /// of version 1: a COSE_Sign of its content type, its payload of its
+        /// type and version, with what that type has to name.
         /// </summary>
         public static Boolean TryParse(Byte[]                                   Bytes,
                                        String                                   Type,
                                        [NotNullWhen(true)]  out TicketRequest?  Request,
                                        [NotNullWhen(false)] out String?         Error)
+
+            => TryParse(Bytes, Type, Version, out Request, out Error);
+
+        #endregion
+
+        #region (static) TryParse(Bytes, Type, ExpectedVersion, out Request, out Error)
+
+        /// <summary>
+        /// A start request ("StartRequest") or a stop request ("StopRequest")
+        /// of the given version: 1, or 2 - which a station offline takes, and
+        /// which has to carry the station's challenge of 16 bytes.
+        /// </summary>
+        public static Boolean TryParse(Byte[]                                   Bytes,
+                                       String                                   Type,
+                                       Int32                                    ExpectedVersion,
+                                       [NotNullWhen(true)]  out TicketRequest?  Request,
+                                       [NotNullWhen(false)] out String?         Error)
         {
 
             Request = null;
+
+            if (ExpectedVersion is not (Version or OfflineVersion))
+                throw new ArgumentOutOfRangeException(nameof(ExpectedVersion), ExpectedVersion, $"A start or a stop request is of version {Version} or {OfflineVersion}.");
 
             var what         = Type == StartType ? "start request" : "stop request";
             var contentType  = Type == StartType ? StartContentType : StopContentType;
@@ -187,6 +231,7 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
                 Byte[]?  nonce   = null;
                 String?  evse    = null;
                 Byte[]?  start   = null;
+                Byte[]?  challenge = null;
 
                 foreach (var (name, value) in CBORValue.Parse(message.Payload).AsMap())
                 {
@@ -196,20 +241,27 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
 
                     switch (text)
                     {
-                        case "typ":     type     = value.AsText();   break;
-                        case "v":       version  = value.AsInt64();  break;
-                        case "ticket":  ticket   = value.AsBytes();  break;
-                        case "at":      at       = value.AsInt64();  break;
-                        case "nonce":   nonce    = value.AsBytes();  break;
-                        case "evse":    evse     = value.AsText();   break;
-                        case "start":   start    = value.AsBytes();  break;
+                        case "typ":        type       = value.AsText();   break;
+                        case "v":          version    = value.AsInt64();  break;
+                        case "ticket":     ticket     = value.AsBytes();  break;
+                        case "at":         at         = value.AsInt64();  break;
+                        case "nonce":      nonce      = value.AsBytes();  break;
+                        case "evse":       evse       = value.AsText();   break;
+                        case "start":      start      = value.AsBytes();  break;
+                        case "challenge":  challenge  = value.AsBytes();  break;
                     }
 
                 }
 
-                if (type != Type || version != Version)
+                if (type != Type || version != ExpectedVersion)
                 {
-                    Error = $"It is no {Type} of version {Version}: \"typ\" has to say \"{Type}\" and \"v\" {Version}.";
+                    Error = $"It is no {Type} of version {ExpectedVersion}: \"typ\" has to say \"{Type}\" and \"v\" {ExpectedVersion}.";
+                    return false;
+                }
+
+                if (ExpectedVersion == OfflineVersion && challenge is not { Length: ChallengeLength })
+                {
+                    Error = $"A {what} of version {OfflineVersion} carries the station's \"challenge\", {ChallengeLength} bytes.";
                     return false;
                 }
 
@@ -239,7 +291,9 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
 
                 if (Type == StopType && start is not { Length: 32 })
                 {
-                    Error = "A stop request names the start it ends in \"start\": the SHA-256 of the start as this EMSP countersigned it.";
+                    Error = ExpectedVersion == OfflineVersion
+                                ? "A stop request names the start it ends in \"start\": the SHA-256 of the start request as it was sent."
+                                : "A stop request names the start it ends in \"start\": the SHA-256 of the start as this EMSP countersigned it.";
                     return false;
                 }
 
@@ -250,7 +304,9 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
                               DateTimeOffset.FromUnixTimeSeconds(at.Value),
                               nonce,
                               Type == StartType ? evse!.Trim() : null,
-                              Type == StopType  ? start        : null
+                              Type == StopType  ? start        : null,
+                              ExpectedVersion,
+                              ExpectedVersion == OfflineVersion ? challenge : null
                           );
 
                 Error = null;

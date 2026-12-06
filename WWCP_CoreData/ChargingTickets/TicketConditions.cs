@@ -505,10 +505,11 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
 
         #endregion
 
-        #region (private static) Even(Text)
+        #region (internal static) Even(Text)
 
-        /// <summary>An id as it is compared: without '*', '-' and blanks, upper case.</summary>
-        private static String Even(String Text)
+        /// <summary>An id as it is compared: without '*', '-' and blanks, upper case.
+        /// A station offline compares its own EVSEs with a start request's the same way.</summary>
+        internal static String Even(String Text)
             => Text.Replace("*", "").Replace("-", "").Replace(" ", "").ToUpperInvariant();
 
         #endregion
