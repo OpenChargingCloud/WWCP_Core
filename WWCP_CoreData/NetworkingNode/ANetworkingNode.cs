@@ -99,6 +99,17 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
                                                                          String?                            Reason,
                                                                          CancellationToken                  CancellationToken);
 
+    /// <summary>
+    /// A WebSocket client of a networking node is about to connect for the first time: wired by its kind of
+    /// node, and not yet dialled.
+    /// </summary>
+    /// <param name="Timestamp">The timestamp of the event.</param>
+    /// <param name="NetworkingNode">The networking node.</param>
+    /// <param name="WebSocketClient">The WebSocket client.</param>
+    public delegate void OnNetworkingNodeWebSocketClientConnectingDelegate(DateTimeOffset         Timestamp,
+                                                                          AWWCPNetworkingNode    NetworkingNode,
+                                                                          IWWCPWebSocketClient   WebSocketClient);
+
     #endregion
 
     public abstract class AWWCPNetworkingNode : INetworkingNode
@@ -339,6 +350,14 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
         #endregion
 
         #region Events
+
+        /// <summary>
+        /// An event sent whenever a WebSocket client of this node is about to connect for the first time:
+        /// where whoever runs the node gives it what it keeps for its endpoint, such as the continuity token
+        /// of its last connection there (white paper "EVQI Transport", section 12.5). Its reconnects keep
+        /// what it was given.
+        /// </summary>
+        public event OnNetworkingNodeWebSocketClientConnectingDelegate?  OnWebSocketClientConnecting;
 
         #region WebSocket Server
 
@@ -645,6 +664,23 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
             // Wired by the kind of node before it connects, so that what the far
             // end says the moment it has accepted the connection is heard.
             WireWebSocketClient(wwcpWebSocketClient);
+
+            // Then whoever runs the node: what it keeps for the endpoint. A handler that throws costs the
+            // client nothing but what it would have been given.
+            if (OnWebSocketClientConnecting is not null)
+            {
+                foreach (var handler in OnWebSocketClientConnecting.GetInvocationList().Cast<OnNetworkingNodeWebSocketClientConnectingDelegate>())
+                {
+                    try
+                    {
+                        handler(Timestamp.Now, this, wwcpWebSocketClient);
+                    }
+                    catch (Exception e)
+                    {
+                        DebugX.LogException(e, nameof(OnWebSocketClientConnecting));
+                    }
+                }
+            }
 
             // Who the server is, and how to reach it, is written down the moment it
             // has accepted the upgrade and before the first frame from it is read -
