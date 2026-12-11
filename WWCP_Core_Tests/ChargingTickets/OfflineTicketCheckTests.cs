@@ -93,13 +93,13 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.ChargingTickets
             public Dictionary<String, List<TicketIssuerCertificate>>     Issuers  { get; }      = [];
             public Dictionary<String, TicketStatusList>                  Lists    { get; }      = [];
             public HashSet<String>                                       Started  { get; }      = [];
-            public Dictionary<String, TicketLimits>                      Limits   { get; }      = [];
+            public Dictionary<String, StationTicketLimits>                      Limits   { get; }      = [];
 
             public IEnumerable<OfflineTicketEVSE>        EVSEs                       => Own;
             public IEnumerable<TicketIssuerCertificate>  IssuersOf    (String EMSP)  => Issuers.TryGetValue(EMSP, out var issuers) ? issuers : [];
             public TicketStatusList?                     StatusListOf (String EMSP)  => Lists.  TryGetValue(EMSP, out var list)    ? list    : null;
             public Boolean                               WasStartedOn (Byte[] Id)    => Started.Contains(Convert.ToHexString(Id));
-            public TicketLimits?                         LimitsOf     (String EMSP)  => Limits. TryGetValue(EMSP, out var limits)  ? limits  : null;
+            public StationTicketLimits?                         LimitsOf     (String EMSP)  => Limits. TryGetValue(EMSP, out var limits)  ? limits  : null;
 
         }
 
@@ -317,7 +317,7 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.ChargingTickets
                 Assert.That(decision.IdToken,                   Is.EqualTo(Convert.ToHexString(payload.Id).ToLowerInvariant()));
                 Assert.That(decision.IdToken,                   Has.Length.EqualTo(32));
                 Assert.That(decision.IdTag,                     Is.EqualTo(decision.IdToken![..20]));
-                Assert.That(decision.Limits,                    Is.EqualTo(new TicketLimits(22, 120, 40)));
+                Assert.That(decision.Limits,                    Is.EqualTo(new StationTicketLimits(22, 120, 40)));
                 Assert.That(decision.StartRequest!.Challenge,   Is.EqualTo(challenge));
                 Assert.That(decision.Now,                       Is.EqualTo(Now));
                 Assert.That(CBORValue.Parse(decision.ToAnswer()).AsMap().Single().Value.AsBoolean(), Is.True);
@@ -357,20 +357,20 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.ChargingTickets
         public void TheLimitsAreNarrowedAndNotRefused()
         {
 
-            station.Limits[EMSP] = new TicketLimits(KW: 11, KWh: 20);
+            station.Limits[EMSP] = new StationTicketLimits(KW: 11, KWh: 20);
 
             var ticket    = TicketOf(Payload(MaxKW: 22, MaxMinutes: 120, MaxKWh: 40));
             var decision  = Check(ticket, StartOf(ticket));
 
             Assert.That(decision.Started, Is.True, decision.Why);
-            Assert.That(decision.Limits,  Is.EqualTo(new TicketLimits(11, 120, 20)));
+            Assert.That(decision.Limits,  Is.EqualTo(new StationTicketLimits(11, 120, 20)));
 
             // A limit of the operator alone is taken; one of the ticket alone is kept.
             var onlyMinutes = TicketOf(Payload(MaxKW: null, MaxMinutes: 60, MaxKWh: null));
             decision = Check(onlyMinutes, StartOf(onlyMinutes));
 
             Assert.That(decision.Started, Is.True, decision.Why);
-            Assert.That(decision.Limits,  Is.EqualTo(new TicketLimits(11, 60, 20)));
+            Assert.That(decision.Limits,  Is.EqualTo(new StationTicketLimits(11, 60, 20)));
 
         }
 
@@ -382,7 +382,7 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.ChargingTickets
         public void ATicketWithoutLimitsOfEnergyOrTimeIsRefused()
         {
 
-            station.Limits[EMSP] = new TicketLimits(Minutes: 60, KWh: 20);
+            station.Limits[EMSP] = new StationTicketLimits(Minutes: 60, KWh: 20);
 
             var ticket = TicketOf(Payload(MaxKW: 22, MaxMinutes: null, MaxKWh: null));
 

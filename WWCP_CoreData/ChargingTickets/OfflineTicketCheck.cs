@@ -73,7 +73,7 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
 
     #endregion
 
-    #region TicketLimits
+    #region StationTicketLimits
 
     /// <summary>
     /// What a charge on a ticket may take: the most power, the longest time,
@@ -82,7 +82,7 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
     /// <param name="KW">The most power, in kW, or null.</param>
     /// <param name="Minutes">The longest time, in minutes, or null.</param>
     /// <param name="KWh">The most energy, in kWh, or null.</param>
-    public sealed record TicketLimits(Decimal?  KW       = null,
+    public sealed record StationTicketLimits(Decimal?  KW       = null,
                                       UInt32?   Minutes  = null,
                                       Decimal?  KWh      = null)
     {
@@ -96,7 +96,7 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
         /// a station holds a ticket to where its operator takes less of an EMSP
         /// (section 10.8, step 5). A limit only one of the two has is kept.
         /// </summary>
-        public TicketLimits NarrowedTo(TicketLimits? Other)
+        public StationTicketLimits NarrowedTo(StationTicketLimits? Other)
 
             => Other is null
                    ? this
@@ -164,7 +164,7 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
         Boolean                               WasStartedOn     (Byte[]  TicketId);
 
         /// <summary>What the station's operator takes of the given EMSP's tickets at the most, or null for whatever a ticket says.</summary>
-        TicketLimits?                         LimitsOf         (String  EMSP);
+        StationTicketLimits?                         LimitsOf         (String  EMSP);
 
     }
 
@@ -203,7 +203,7 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
         public String?            EVSE           { get; }
 
         /// <summary>The limits the charge is held to: the ticket's, narrowed to the operator's.</summary>
-        public TicketLimits?      Limits         { get; }
+        public StationTicketLimits?      Limits         { get; }
 
         /// <summary>The time the decision was made at: the station's clock, never before the "iat" of the status list it held.</summary>
         public DateTimeOffset     Now            { get; }
@@ -226,7 +226,7 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
                                       ChargingTicket?   Ticket,
                                       TicketRequest?    StartRequest,
                                       String?           EVSE,
-                                      TicketLimits?     Limits,
+                                      StationTicketLimits?     Limits,
                                       DateTimeOffset    Now)
         {
             this.Started       = Started;
@@ -239,7 +239,7 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
             this.Now           = Now;
         }
 
-        internal static OfflineTicketDecision Start(ChargingTicket Ticket, TicketRequest StartRequest, String EVSE, TicketLimits Limits, DateTimeOffset Now)
+        internal static OfflineTicketDecision Start(ChargingTicket Ticket, TicketRequest StartRequest, String EVSE, StationTicketLimits Limits, DateTimeOffset Now)
             => new (true, null, null, Ticket, StartRequest, EVSE, Limits, Now);
 
         internal static OfflineTicketDecision Refuse(TicketRefusal Reason, String Why, ChargingTicket? Ticket, TicketRequest? StartRequest, DateTimeOffset Now)
@@ -400,7 +400,7 @@ namespace cloud.charging.open.protocols.WWCP.ChargingTickets
             if (ticket.MaxKWh is null && ticket.MaxMinutes is null)
                 return OfflineTicketDecision.Refuse(TicketRefusal.NoLimits, "The ticket has neither a limit of energy (kWh) nor one of time (minutes): it is not started offline.", ticket, request, now);
 
-            var limits = new TicketLimits(ticket.MaxKW, ticket.MaxMinutes, ticket.MaxKWh).NarrowedTo(Holder.LimitsOf(ticket.EMSP));
+            var limits = new StationTicketLimits(ticket.MaxKW, ticket.MaxMinutes, ticket.MaxKWh).NarrowedTo(Holder.LimitsOf(ticket.EMSP));
 
             #endregion
 
