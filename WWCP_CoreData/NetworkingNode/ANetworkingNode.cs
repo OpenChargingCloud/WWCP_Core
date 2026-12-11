@@ -556,7 +556,8 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
                                                                ILoggerFactory?                                                 LoggerFactory                    = null,
 
                                                                EventTracking_Id?                                               EventTrackingId                  = null,
-                                                               CancellationToken                                               CancellationToken                = default)
+                                                               CancellationToken                                               CancellationToken                = default,
+                                                               TimeSpan?                                                       HandshakeTimeout                 = null)
 
             => await ConnectWebSocketClient(
                          new WWCPWebSocketClient(
@@ -620,7 +621,8 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
                          NextHopNetworkingNodeId,
                          RoutingNetworkingNodeIds,
                          EventTrackingId,
-                         CancellationToken
+                         CancellationToken,
+                         HandshakeTimeout
 
                      );
 
@@ -632,7 +634,8 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
                                                                IEnumerable<NetworkingNode_Id>?  RoutingNetworkingNodeIds   = null,
 
                                                                EventTracking_Id?                EventTrackingId            = null,
-                                                               CancellationToken                CancellationToken          = default)
+                                                               CancellationToken                CancellationToken          = default,
+                                                               TimeSpan?                        HandshakeTimeout           = null)
         {
 
             lock (wwcpWebSocketClientsLock)
@@ -707,6 +710,10 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
                                             HTTPRequestBuilder:   (httpRequestBuilder) => {
                                                                       if (wwcpWebSocketClient.NetworkingMode == NetworkingMode.OverlayNetwork)
                                                                           httpRequestBuilder.SetHeaderField(WebSocketKeys.X_WWCP_NetworkingMode, wwcpWebSocketClient.NetworkingMode.ToString());
+                                                                      // How long the opening handshake may take to be answered: Hermod's
+                                                                      // own deadline (5 s) unless one is given here.
+                                                                      if (HandshakeTimeout.HasValue)
+                                                                          httpRequestBuilder.Timeout = HandshakeTimeout.Value;
                                                                   },
                                             CancellationToken:    CancellationToken
                                         );
