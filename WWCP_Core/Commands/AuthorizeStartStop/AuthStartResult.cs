@@ -25,6 +25,7 @@ using org.GraphDefined.Vanaheimr.Illias;
 using org.GraphDefined.Vanaheimr.Hermod;
 
 using cloud.charging.open.protocols.WWCP.POI;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 

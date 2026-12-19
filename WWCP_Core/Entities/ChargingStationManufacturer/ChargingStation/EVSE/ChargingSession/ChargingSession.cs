@@ -24,6 +24,7 @@ using Newtonsoft.Json.Linq;
 using org.GraphDefined.Vanaheimr.Illias;
 
 using cloud.charging.open.protocols.WWCP.POI;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 

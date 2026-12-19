@@ -20,6 +20,8 @@
 using System.Diagnostics.CodeAnalysis;
 
 using org.GraphDefined.Vanaheimr.Illias;
+using org.GraphDefined.Vanaheimr.COSE;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 

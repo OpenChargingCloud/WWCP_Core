@@ -23,6 +23,7 @@ using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 
 using org.GraphDefined.Vanaheimr.Illias;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 

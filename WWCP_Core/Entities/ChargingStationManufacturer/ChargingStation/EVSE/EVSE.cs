@@ -28,6 +28,7 @@ using org.GraphDefined.Vanaheimr.Hermod.HTTP;
 using org.GraphDefined.Vanaheimr.Styx.Arrows;
 
 using cloud.charging.open.protocols.WWCP.POI;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 

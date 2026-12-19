@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Hermod\Hermod\Hermod.csproj" />
+    <ProjectReference Include="..\..\COSE.NET\COSE\COSE.csproj" />
   </ItemGroup>
 
 </Project>

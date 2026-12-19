@@ -32,6 +32,7 @@ using cloud.charging.open.protocols.WWCP.Networking;
 using System.Net.WebSockets;
 
 using cloud.charging.open.protocols.WWCP.POI;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 

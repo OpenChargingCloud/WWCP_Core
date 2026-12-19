@@ -35,6 +35,7 @@ using cloud.charging.open.protocols.WWCP.NetworkingNode;
 using System.Net.Security;
 using org.GraphDefined.Vanaheimr.Hermod.WebSocket;
 using Microsoft.Extensions.Logging;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 

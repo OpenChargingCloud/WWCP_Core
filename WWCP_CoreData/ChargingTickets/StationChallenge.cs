@@ -23,6 +23,8 @@ using Org.BouncyCastle.Crypto;
 using Org.BouncyCastle.X509;
 
 using org.GraphDefined.Vanaheimr.Illias;
+using org.GraphDefined.Vanaheimr.COSE;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 
