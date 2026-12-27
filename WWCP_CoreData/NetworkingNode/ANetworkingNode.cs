@@ -130,8 +130,6 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
 
         private          readonly  HashSet<SignaturePolicy>                                 signaturePolicies            = [];
 
-        private                    Int64                                                    internalRequestId            = 900000;
-
         //private          readonly  List<EnqueuedRequest>                                    EnqueuedRequests             = [];
 
 
@@ -1508,14 +1506,14 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
         #region NextRequestId
 
         /// <summary>
-        /// A request id of its own for the next request of this node: the one
-        /// the counter was incremented to by this call, not whatever it says by
-        /// the time it is read again - two requests made at once would get the
-        /// same.
+        /// A request id of its own for the next request of this node: a random
+        /// one, so that no other request has it - not one made at the same time,
+        /// and none this node sent before it was started anew, as a counter
+        /// would that begins at the same number every time.
         /// </summary>
         public Request_Id NextRequestId
 
-            => Request_Id.Parse(Interlocked.Increment(ref internalRequestId).ToString());
+            => Request_Id.NewRandom();
 
         #endregion
 
