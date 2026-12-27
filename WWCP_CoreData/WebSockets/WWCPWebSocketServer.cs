@@ -865,7 +865,7 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
 
                     // Its password, or a one-time password of its login in the
                     // place of it: what a client has that knows nothing but Basic.
-                    if (BasicCredentialsAreKnown(basicAuthentication))
+                    if (BasicCredentialsAreKnown(basicAuthentication, Connection.HTTPRequest))
                     {
                         DebugX.Log($"{nameof(WWCPWebSocketServer)} connection from {Connection.RemoteSocket} using authorization: '{basicAuthentication.Username}'");
                         return Task.FromResult<HTTPResponse?>(null);
@@ -1471,7 +1471,27 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
 
             => CertificateIdentityOf(Connection, Request) is NetworkingNode_Id fromCertificate
                    ? Task.FromResult<String?>(fromCertificate.ToString())
-                   : base.AuthenticateAsync(Connection, Request, CancellationToken);
+                   : Request.Authorization is HTTPBasicAuthentication basicAuthentication
+                         ? Task.FromResult(BasicCredentialsAreKnown(basicAuthentication, Request)
+                                               ? basicAuthentication.Username
+                                               : null)
+                         : base.AuthenticateAsync(Connection, Request, CancellationToken);
+
+        #endregion
+
+        #region (protected virtual)  BasicCredentialsAreKnown (BasicAuthentication, Request)
+
+        /// <summary>
+        /// Whether the credentials of an HTTP Basic Authentication are ones this
+        /// server knows. A protocol whose passwords are no text overrides it, and
+        /// finds them in the given request as they were sent.
+        /// </summary>
+        /// <param name="BasicAuthentication">The credentials, read as UTF-8.</param>
+        /// <param name="Request">The request they came with.</param>
+        protected virtual Boolean BasicCredentialsAreKnown(HTTPBasicAuthentication  BasicAuthentication,
+                                                           HTTPRequest              Request)
+
+            => BasicCredentialsAreKnown(BasicAuthentication);
 
         #endregion
 
@@ -1599,7 +1619,7 @@ namespace cloud.charging.open.protocols.WWCP.WebSockets
             return Request.Authorization switch {
 
                        HTTPBasicAuthentication basicAuthentication
-                           => BasicCredentialsAreKnown(basicAuthentication),
+                           => BasicCredentialsAreKnown(basicAuthentication, Request),
 
                        HTTPTOTPAuthentication totpAuthentication
                            => ClientTOTPConfig.TryGetValue(totpAuthentication.Login, out var totpConfig) &&
