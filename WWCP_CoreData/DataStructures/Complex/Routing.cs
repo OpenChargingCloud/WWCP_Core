@@ -147,21 +147,14 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
                     var shuffledGroup     = reachabilityGroup.OrderBy(_ => UUIDv7.Generate()).ToArray();
                     var totalWeight       = reachabilityGroup.Sum(reachability => reachability.Weight);
                     var randomNumber      = new Random().Next(0, totalWeight);
-                    //var currentWeightSum  = 0;
 
-                    //foreach (var _reachability in shuffledGroup)
-                    //{
-                    //    currentWeightSum += _reachability.Weight;
-                    //    if (randomNumber < currentWeightSum)
-                    //    {
-                    //        reachability = _reachability;
-                    //    }
-                    //}
-
-                    reachability = shuffledGroup.First(r => {
-                                       randomNumber -= r.Weight;
-                                       return randomNumber < 0;
-                                   });
+                    // Without any weight none of them is preferred.
+                    reachability = totalWeight == 0
+                                       ? shuffledGroup.First()
+                                       : shuffledGroup.First(r => {
+                                             randomNumber -= r.Weight;
+                                             return randomNumber < 0;
+                                         });
 
                 }
 
@@ -484,6 +477,13 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
 
         #region RemoveStaticRouting          (DestinationId,  NetworkingHubId = null, Priority = 0)
 
+        /// <summary>
+        /// Take away the routes to the given destination: all of them, or only
+        /// those through the given networking hub.
+        /// </summary>
+        /// <param name="DestinationId">The destination.</param>
+        /// <param name="NetworkingHubId">The networking hub the routes lead through, or null for every route to the destination, whatever its priority.</param>
+        /// <param name="Priority">The priority of the routes through the networking hub, or null for any.</param>
         public void RemoveStaticRouting(NetworkingNode_Id   DestinationId,
                                         NetworkingNode_Id?  NetworkingHubId   = null,
                                         Byte?               Priority          = 0)
@@ -495,23 +495,20 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
                 return;
             }
 
-            if (reachableNetworkingNodes.TryGetValue(DestinationId, out var reachabilityList) &&
-                reachabilityList is not null &&
-                reachabilityList.Count > 0)
+            while (reachableNetworkingNodes.TryGetValue(DestinationId, out var reachabilityList))
             {
 
-                // For thread-safety!
-                var updatedReachabilityList = new List<Reachability>(reachabilityList.Where(entry => entry.NetworkingHub == NetworkingHubId && (!Priority.HasValue || entry.Priority != (Priority ?? 0))));
+                // For thread-safety: replaced only where nobody changed it meanwhile.
+                var remaining = reachabilityList.Where(entry => entry.NetworkingHub != NetworkingHubId ||
+                                                                (Priority.HasValue && entry.Priority != Priority)).ToList();
 
-                if (updatedReachabilityList.Count > 0)
-                    reachableNetworkingNodes.TryUpdate(
-                        DestinationId,
-                        updatedReachabilityList,
-                        reachabilityList
-                    );
+                if (remaining.Count == reachabilityList.Count)
+                    break;
 
-                else
-                    reachableNetworkingNodes.TryRemove(DestinationId, out _);
+                if (remaining.Count > 0
+                        ? reachableNetworkingNodes.TryUpdate(DestinationId, remaining, reachabilityList)
+                        : reachableNetworkingNodes.TryRemove(new KeyValuePair<NetworkingNode_Id, List<Reachability>>(DestinationId, reachabilityList)))
+                    break;
 
             }
 
