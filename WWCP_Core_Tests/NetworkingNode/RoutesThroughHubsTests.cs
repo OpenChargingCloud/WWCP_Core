@@ -102,6 +102,62 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.NetworkingNode
 
         #endregion
 
+        #region ARouteThatIsKnown_IsReplaced()
+
+        /// <summary>
+        /// The same hub at the same priority is one route, however often it is given: with the
+        /// weight it was given last, and beside the routes through other hubs.
+        /// </summary>
+        [Test]
+        public void ARouteThatIsKnown_IsReplaced()
+        {
+
+            var routing = new Node().Routing;
+            routing.AddOrUpdateStaticRouting(Station, A, 1, 1);
+            routing.AddOrUpdateStaticRouting(Station, B, 1, 1);
+            routing.AddOrUpdateStaticRouting(Station, A, 1, 7);
+
+            Assert.That(routing.GetNetworkRoutingInformation().Select(route => route.Weight),  Is.EquivalentTo(new Byte[] { 1, 7 }));
+            Assert.That(Hubs(routing),                                                         Is.EquivalentTo(new NetworkingNode_Id?[] { A, B }));
+
+        }
+
+        #endregion
+
+        #region LookingForARoute_WhileTheyChange()
+
+        /// <summary>
+        /// Routes may change at any time: whoever is looking for one meanwhile finds one.
+        /// </summary>
+        [Test]
+        public async Task LookingForARoute_WhileTheyChange()
+        {
+
+            var routing  = new Node().Routing;
+            routing.AddOrUpdateStaticRouting(Station, A, 1);
+
+            using var stop    = new CancellationTokenSource();
+
+            var changing = Task.Run(() => {
+                               for (var round = 0; !stop.IsCancellationRequested; round++)
+                                   routing.AddOrUpdateStaticRouting(Station, NetworkingNode_Id.Parse($"hub-{round % 50}"), 1);
+                           });
+
+            try
+            {
+                for (var i = 0; i < 20000; i++)
+                    Assert.That(routing.LookupNetworkingNode(Station, out _), Is.True);
+            }
+            finally
+            {
+                await stop.CancelAsync();
+                await changing;
+            }
+
+        }
+
+        #endregion
+
         #region TheLastRoute_IsTakenAway()
 
         [Test]

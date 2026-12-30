@@ -405,44 +405,24 @@ namespace cloud.charging.open.protocols.WWCP.NetworkingNode
 
                    (id, reachabilityList) => {
 
-                       var l = reachabilityList.AddAndReturnList(
-                           Reachability.FromNetworkingHub(
-                               DestinationId,
-                               NetworkingHubId,
-                               new VirtualNetworkLinkInformation(Distance: 1),
-                               new VirtualNetworkLinkInformation(Distance: 1),
-                               Priority,
-                               Weight,
-                               Timeout: Timeout
-                           )
-                       );
+                       var reachability = Reachability.FromNetworkingHub(
+                                              DestinationId,
+                                              NetworkingHubId,
+                                              new VirtualNetworkLinkInformation(Distance: 1),
+                                              new VirtualNetworkLinkInformation(Distance: 1),
+                                              Priority,
+                                              Weight,
+                                              Timeout: Timeout
+                                          );
 
-                       return l;
-
-                       //var reachability = Reachability.FromNetworkingHub(
-                       //                       DestinationId,
-                       //                       NetworkingHubId,
-                       //                       new VirtualNetworkLinkInformation(Distance: 1),
-                       //                       new VirtualNetworkLinkInformation(Distance: 1),
-                       //                       Priority,
-                       //                       Weight,
-                       //                       Timeout: Timeout
-                       //                   );
-
-                       //if (reachabilityList is null)
-                       //    return [ reachability ];
-
-                       //else
-                       //{
-
-                       //    // For thread-safety!
-                       //    var updatedReachabilityList = new List<Reachability>();
-                       //    updatedReachabilityList.AddRange(reachabilityList.Where(entry => entry.Priority != reachability.Priority));
-                       //    updatedReachabilityList.Add     (reachability);
-
-                       //    return updatedReachabilityList;
-
-                       //}
+                       // For thread-safety a list of its own: somebody may be looking for a route in
+                       // the other one. And a route that is known already is replaced, not taken twice,
+                       // which would give its hub twice its weight.
+                       return [
+                                  .. (reachabilityList ?? []).Where(entry => entry.NetworkingHub != NetworkingHubId ||
+                                                                             entry.Priority      != reachability.Priority),
+                                  reachability
+                              ];
 
                    }
 
