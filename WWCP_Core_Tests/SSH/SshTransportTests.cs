@@ -238,24 +238,30 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.SSH
                     NetworkingMode,
                     ConnectAs);
 
+        /// <summary>
+        /// How long to wait for what is to happen: only a test that fails waits this long, and on a
+        /// machine with a dozen test assemblies at work ten seconds were not enough for three connects.
+        /// </summary>
+        private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
+
         private static async Task<T> Within<T>(Task<T> Happening, String What)
         {
-            if (await Task.WhenAny(Happening, Task.Delay(TimeSpan.FromSeconds(10))) != Happening)
-                Assert.Fail($"{What} did not happen within 10 s.");
+            if (await Task.WhenAny(Happening, Task.Delay(Patience)) != Happening)
+                Assert.Fail($"{What} did not happen within {Patience.TotalSeconds} s.");
             return await Happening;
         }
 
         private static async Task Within(Task Happening, String What)
         {
-            if (await Task.WhenAny(Happening, Task.Delay(TimeSpan.FromSeconds(10))) != Happening)
-                Assert.Fail($"{What} did not happen within 10 s.");
+            if (await Task.WhenAny(Happening, Task.Delay(Patience)) != Happening)
+                Assert.Fail($"{What} did not happen within {Patience.TotalSeconds} s.");
             await Happening;
         }
 
         /// <summary>
         /// The server has put a connection of the given networking node on its books - which it does right
         /// after its WELCOME, and so possibly after the client heard it, but before it reads the client's
-        /// first message.
+        /// first message - and routes to that node over itself, which it does a moment later.
         /// </summary>
         private Task<SshMessageConnection> Registered(NetworkingNode_Id NetworkingNodeId, SshMessageConnection? Besides = null)
 
@@ -263,7 +269,9 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.SSH
                    while (true)
                    {
                        var connection = sshServer!.GetConnectionsFor(NetworkingNodeId).FirstOrDefault(connection => !ReferenceEquals(connection, Besides));
-                       if (connection is not null)
+                       if (connection is not null &&
+                           sshServer.NetworkingNode.Routing.LookupNetworkingNode(NetworkingNodeId, out var reachability) &&
+                           ReferenceEquals(reachability.Server, sshServer))
                            return connection;
                        await Task.Delay(10);
                    }
@@ -271,11 +279,11 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.SSH
 
         private static async Task Until(Func<Boolean> Condition, String What)
         {
-            var until = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10);
+            var until = DateTimeOffset.UtcNow + Patience;
             while (!Condition())
             {
                 if (DateTimeOffset.UtcNow > until)
-                    Assert.Fail($"{What} did not happen within 10 s.");
+                    Assert.Fail($"{What} did not happen within {Patience.TotalSeconds} s.");
                 await Task.Delay(10);
             }
         }
