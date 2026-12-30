@@ -442,7 +442,8 @@ namespace cloud.charging.open.protocols.WWCP.UnitTests.WebSockets
         private static async Task<String> ReadHead(Stream Stream)
         {
 
-            using var timeout  = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            // Long enough for a machine that runs a dozen test assemblies at once: ten seconds were not.
+            using var timeout  = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var       head     = new StringBuilder();
             var       octet    = new Byte[1];
 
