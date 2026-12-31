@@ -99,18 +99,8 @@ namespace cloud.charging.open.protocols.WWCP
             this.AdditionalEMailAddresses  = AdditionalEMailAddresses?.Distinct() ?? [];
             this.PhoneNumber               = PhoneNumber;
 
-            unchecked
-            {
-
-                hashCode = this.Username.                GetHashCode()  * 17 ^
-                           this.Password.                GetHashCode()  * 13 ^
-                           this.EMailAddress.            GetHashCode()  * 11 ^
-                           this.PublicKeys.              CalcHashCode() *  7 ^
-                           this.Signatures.              CalcHashCode() *  5 ^
-                           this.AdditionalEMailAddresses.CalcHashCode() *  3 ^
-                           this.PhoneNumber?.            GetHashCode() ?? 0;
-
-            }
+            // Only what Equals(...) compares: Equal objects must have equal hash codes!
+            hashCode = StringComparer.OrdinalIgnoreCase.GetHashCode(this.Username);
 
         }
 
