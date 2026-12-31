@@ -360,7 +360,7 @@ namespace cloud.charging.open.protocols.WWCP
             {
 
                 return GeoLocation.GetHashCode() * 3 ^
-                       Name?.      GetHashCode() ?? 0;
+                      (Name?.      GetHashCode() ?? 0);
 
             }
         }

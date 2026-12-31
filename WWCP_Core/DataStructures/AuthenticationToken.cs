@@ -441,7 +441,7 @@ namespace cloud.charging.open.protocols.WWCP
         public override Int32 GetHashCode()
 
             => Token.GetHashCode() ^
-               Type?.GetHashCode() ?? 0;
+              (Type?.GetHashCode() ?? 0);
 
         #endregion
 

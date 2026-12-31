@@ -98,10 +98,9 @@ namespace cloud.charging.open.protocols.WWCP
             unchecked
             {
 
-                hashCode = (this.Length?.                        GetHashCode() ?? 0) * 7 ^
-                           (this.Resistance?.                    GetHashCode() ?? 0) * 5 ^
-                           (this.LossCompensationName?.          GetHashCode() ?? 0) * 3 ^
-                            this.LossCompensationIdentification?.GetHashCode() ?? 0;
+                // Only what Equals(...) compares: Equal objects must have equal hash codes!
+                hashCode = (this.Length?.    GetHashCode() ?? 0) * 7 ^
+                           (this.Resistance?.GetHashCode() ?? 0) * 5;
 
             }
 

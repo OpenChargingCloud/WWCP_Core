@@ -311,9 +311,11 @@ namespace cloud.charging.open.protocols.WWCP.OverlayNetworking
             unchecked
             {
 
-                return ResultCode.            GetHashCode() * 3 ^
+                return ResultCode.GetHashCode() * 3 ^
 
-                       Description?.ToLower().GetHashCode() ?? 0;
+                      (Description is not null
+                           ? StringComparer.OrdinalIgnoreCase.GetHashCode(Description)
+                           : 0);
 
             }
         }
